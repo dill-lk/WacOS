@@ -13,6 +13,8 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <iphlpapi.h>
+#pragma comment(lib, "iphlpapi.lib")
 #include <winhttp.h>
 #include <algorithm>
 #include <cmath>
@@ -31,7 +33,7 @@ inline float WidgetRadius() { return liquid::On() ? 26.f : RADIUS_SEQ; }  // Tah
 const UINT WM_WX_READY = WM_APP + 60;
 const float PI = 3.14159265f;
 
-enum Kind { K_WORLD, K_WEATHER, K_CLOCK, K_DIGITAL, K_CALENDAR, K_SUN, K_BATTERY, K_MEMORY };
+enum Kind { K_WORLD, K_WEATHER, K_CLOCK, K_DIGITAL, K_CALENDAR, K_SUN, K_BATTERY, K_MEMORY, K_CPU, K_STORAGE, K_NETWORK };
 struct Widget {
     Kind kind; const wchar_t* id; const wchar_t* name; float w, h;
     HWND wnd = nullptr, back = nullptr;
@@ -44,6 +46,12 @@ HWND g_menuOwner;        // dono invisível do menu de contexto (o menu precisa 
 HWND g_ghost;            // sombra da casa de destino ao arrastar
 HWND g_timer;            // janela que recebe os relógios e a chegada do tempo
 bool g_dark, g_placing;
+int g_lastMinute = -1;
+std::vector<float> g_cpuHistory;
+ULONGLONG g_cpuIdle = 0, g_cpuKernel = 0, g_cpuUser = 0;
+ULONGLONG g_netIn = 0, g_netOut = 0;
+ULONGLONG g_netStamp = 0;
+double g_netDown = 0, g_netUp = 0;
 int g_lastMinute = -1;
 
 // arrastar
@@ -701,7 +709,124 @@ void PaintMemory(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, floa
         D2D1::RectF(12, 132, w - 12, 152), dark ? C(1, 1, 1, 0.70f) : C(0, 0, 0, 0.55f));
 }
 
-// ---------------------------------------------------------------- calendário
+
+// ---------------------------------------------------------------- widgets de sistema: CPU, armazenamento e rede
+ULONGLONG FtValue(const FILETIME& f) { return (ULONGLONG(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
+
+float CpuUsage() {
+    FILETIME idle{}, kernel{}, user{};
+    if (!GetSystemTimes(&idle, &kernel, &user)) return 0.f;
+    ULONGLONG i = FtValue(idle), k = FtValue(kernel), u = FtValue(user);
+    if (g_cpuKernel || g_cpuUser) {
+        ULONGLONG total = (k - g_cpuKernel) + (u - g_cpuUser), busy = total > i - g_cpuIdle ? total - (i - g_cpuIdle) : 0;
+        if (total) {
+            float pct = std::clamp(100.f * (float)busy / (float)total, 0.f, 100.f);
+            g_cpuHistory.push_back(pct);
+            if (g_cpuHistory.size() > 28) g_cpuHistory.erase(g_cpuHistory.begin());
+        }
+    }
+    g_cpuIdle = i; g_cpuKernel = k; g_cpuUser = u;
+    return g_cpuHistory.empty() ? 0.f : g_cpuHistory.back();
+}
+
+void Sparkline(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, ID2D1StrokeStyle* st,
+               const std::vector<float>& values, D2D1_RECT_F r, D2D1_COLOR_F color) {
+    if (values.size() < 2) return;
+    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
+    ID2D1PathGeometry* path = nullptr; ID2D1GeometrySink* sink = nullptr;
+    if (f && SUCCEEDED(f->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {
+        sink->BeginFigure({ r.left, r.bottom - (r.bottom-r.top) * values[0] / 100.f }, D2D1_FIGURE_BEGIN_HOLLOW);
+        for (size_t i=1;i<values.size();++i) {
+            float x=r.left+(r.right-r.left)*(float)i/(float)(values.size()-1);
+            float y=r.bottom-(r.bottom-r.top)*std::clamp(values[i],0.f,100.f)/100.f;
+            sink->AddLine({x,y});
+        }
+        sink->EndFigure(D2D1_FIGURE_END_OPEN); sink->Close(); sink->Release();
+        br->SetColor(color); dc->DrawGeometry(path,br,2.4f,st); path->Release();
+    }
+    if(f)f->Release();
+}
+
+void PaintCPU(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, ID2D1StrokeStyle* st, float w, float h, bool dark) {
+    const D2D1_COLOR_F ink = dark ? WHITE : C(0.10f,0.10f,0.12f);
+    const D2D1_COLOR_F muted = dark ? C(1,1,1,0.62f) : C(0,0,0,0.52f);
+    float pct=CpuUsage();
+    D2D1_COLOR_F accent=C(0.31f,0.78f,0.98f);
+    Txt(dc,br,L"CPU",12,DWRITE_FONT_WEIGHT_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,15,w-18,35),muted);
+    wchar_t value[24]; swprintf_s(value,L"%.0f%%",pct);
+    Txt(dc,br,value,38,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,42,w-18,91),ink,true);
+    Txt(dc,br,L"Uso do processador",11,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(20,88,w-15,108),muted);
+    D2D1_RECT_F chart=D2D1::RectF(18,119,w-18,151);
+    br->SetColor(dark?C(1,1,1,0.10f):C(0,0,0,0.07f));
+    for(int i=1;i<4;i++)dc->DrawLine({chart.left,chart.top+(chart.bottom-chart.top)*i/4.f},{chart.right,chart.top+(chart.bottom-chart.top)*i/4.f},br,0.7f);
+    Sparkline(dc,br,st,g_cpuHistory,chart,accent);
+}
+
+void PaintStorage(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, float h, bool dark) {
+    const D2D1_COLOR_F ink=dark?WHITE:C(0.10f,0.10f,0.12f), muted=dark?C(1,1,1,0.62f):C(0,0,0,0.52f);
+    wchar_t windows[MAX_PATH]{}; GetWindowsDirectoryW(windows,MAX_PATH);
+    std::wstring root=windows[0]?std::wstring(windows,3):L"C:\\";
+    ULARGE_INTEGER freeBytes{}, totalBytes{};
+    bool ok=GetDiskFreeSpaceExW(root.c_str(),nullptr,&totalBytes,&freeBytes)!=FALSE && totalBytes.QuadPart;
+    Txt(dc,br,L"ARMAZENAMENTO",11,DWRITE_FONT_WEIGHT_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,15,w-18,35),muted);
+    if(!ok){Txt(dc,br,L"Indisponível",20,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_CENTER,D2D1::RectF(8,62,w-8,110),ink);return;}
+    double used=(double)(totalBytes.QuadPart-freeBytes.QuadPart), total=(double)totalBytes.QuadPart;
+    int pct=(int)std::round(used*100.0/total);
+    wchar_t val[24], detail[64]; swprintf_s(val,L"%d%%",pct);
+    swprintf_s(detail,L"%.0f GB livres de %.0f GB",freeBytes.QuadPart/1073741824.0,total/1073741824.0);
+    float cx=w*0.5f,cy=91,rad=34;
+    br->SetColor(dark?C(1,1,1,0.15f):C(0,0,0,0.09f)); dc->DrawEllipse(D2D1::Ellipse({cx,cy},rad,rad),br,8);
+    ID2D1StrokeStyle* st=RoundCaps(dc);
+    if(st){br->SetColor(pct>90?RED:C(0.40f,0.78f,0.98f)); dc->DrawArc; st->Release();}
+    // A clean progress ring made from a sampled path, with rounded line caps.
+    ID2D1Factory* fac=nullptr; dc->GetFactory(&fac); ID2D1PathGeometry* path=nullptr; ID2D1GeometrySink* sink=nullptr;
+    if(fac&&SUCCEEDED(fac->CreatePathGeometry(&path))&&SUCCEEDED(path->Open(&sink))){
+        float end=-PI/2+2*PI*pct/100.f; sink->BeginFigure({cx+rad*std::cos(-PI/2),cy+rad*std::sin(-PI/2)},D2D1_FIGURE_BEGIN_HOLLOW);
+        int steps=std::max(2,pct*2); for(int i=1;i<=steps;i++){float a=-PI/2+(end+PI/2)*i/steps;sink->AddLine({cx+rad*std::cos(a),cy+rad*std::sin(a)});}
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);sink->Close();sink->Release();br->SetColor(pct>90?RED:C(0.40f,0.78f,0.98f));dc->DrawGeometry(path,br,7,st);path->Release();
+    }
+    if(fac)fac->Release(); if(st)st->Release();
+    Txt(dc,br,val,21,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_CENTER,D2D1::RectF(cx-31,cy-15,cx+31,cy+15),ink,true);
+    Txt(dc,br,detail,11,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_CENTER,D2D1::RectF(10,139,w-10,158),muted);
+}
+
+void UpdateNetworkRate() {
+    MIB_IF_TABLE2* table=nullptr; ULONGLONG in=0,out=0;
+    if(GetIfTable2(&table)==NO_ERROR && table){
+        for(ULONG i=0;i<table->NumEntries;i++){
+            const auto& row=table->Table[i];
+            if(row.Type==IF_TYPE_SOFTWARE_LOOPBACK || row.OperStatus!=IfOperStatusUp)continue;
+            in+=row.InOctets; out+=row.OutOctets;
+        }
+        FreeMibTable(table);
+    }
+    ULONGLONG now=GetTickCount64();
+    if(g_netStamp && now>g_netStamp){
+        double sec=(now-g_netStamp)/1000.0;
+        g_netDown=(double)(in-g_netIn)/sec; g_netUp=(double)(out-g_netOut)/sec;
+    }
+    g_netIn=in;g_netOut=out;g_netStamp=now;
+}
+std::wstring RateText(double bytes) {
+    const wchar_t* unit=L"B/s"; double v=bytes;
+    if(v>=1024*1024){v/=1024*1024;unit=L"MB/s";}
+    else if(v>=1024){v/=1024;unit=L"KB/s";}
+    wchar_t b[32];swprintf_s(b,L"%.1f %ls",v,unit);return b;
+}
+void PaintNetwork(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, float h, bool dark) {
+    UpdateNetworkRate();
+    const D2D1_COLOR_F ink=dark?WHITE:C(0.10f,0.10f,0.12f), muted=dark?C(1,1,1,0.62f):C(0,0,0,0.52f);
+    Txt(dc,br,L"REDE",12,DWRITE_FONT_WEIGHT_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,15,w-18,35),muted);
+    Txt(dc,br,L"↓",24,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,47,42,76),C(0.30f,0.78f,0.98f));
+    Txt(dc,br,RateText(g_netDown),18,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(48,48,w-12,76),ink);
+    Txt(dc,br,L"Download",10,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(49,72,w-12,89),muted);
+    Txt(dc,br,L"↑",24,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(18,96,42,125),C(0.30f,0.82f,0.54f));
+    Txt(dc,br,RateText(g_netUp),18,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(48,97,w-12,125),ink);
+    Txt(dc,br,L"Upload",10,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_LEADING,D2D1::RectF(49,121,w-12,138),muted);
+    Txt(dc,br,L"Velocidade em tempo real",10,DWRITE_FONT_WEIGHT_MEDIUM,DWRITE_TEXT_ALIGNMENT_CENTER,D2D1::RectF(10,145,w-10,161),muted);
+}
+
+// ---------------------------------------------------------------- calendário// ---------------------------------------------------------------- calendário
 void PaintCalendar(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, float h, bool dark) {
     if (!dark) { br->SetColor(WHITE); dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), WidgetRadius(), WidgetRadius()), br); }
     static const wchar_t* months[] = { L"JANEIRO", L"FEVEREIRO", L"MARÇO", L"ABRIL", L"MAIO", L"JUNHO", L"JULHO", L"AGOSTO", L"SETEMBRO", L"OUTUBRO", L"NOVEMBRO", L"DEZEMBRO" };
@@ -822,6 +947,9 @@ void Paint(Widget& wd) {
         case K_SUN: PaintSun(dc, br, st, wd.w, wd.h, dark); break;
         case K_BATTERY: PaintBattery(dc, br, wd.w, wd.h, dark); break;
         case K_MEMORY: PaintMemory(dc, br, wd.w, wd.h, dark); break;
+        case K_CPU: PaintCPU(dc, br, st, wd.w, wd.h, dark); break;
+        case K_STORAGE: PaintStorage(dc, br, wd.w, wd.h, dark); break;
+        case K_NETWORK: PaintNetwork(dc, br, wd.w, wd.h, dark); break;
         }
         if (wd.kind != K_DIGITAL && liquid::On()) liquid::Rim(dc, D2D1::RectF(0, 0, wd.w, wd.h), WidgetRadius(), dark, 0.9f);  // Tahoe: contorno especular
         else if (wd.kind != K_DIGITAL && dark) {  // borda clarinha do vidro
@@ -834,7 +962,7 @@ void Paint(Widget& wd) {
     ui::GpuEnd(wd.s);
     if (wd.kind == K_DIGITAL) return;
     D2D1_COLOR_F tint = dark ? C(0.10f, 0.10f, 0.11f, 0.38f)
-                      : wd.kind == K_CLOCK || wd.kind == K_DIGITAL || wd.kind == K_BATTERY || wd.kind == K_MEMORY
+                      : wd.kind == K_CLOCK || wd.kind == K_DIGITAL || wd.kind == K_BATTERY || wd.kind == K_MEMORY || wd.kind == K_CPU || wd.kind == K_STORAGE || wd.kind == K_NETWORK
                           ? C(0.96f, 0.95f, 1.0f, 0.30f) : C(1, 1, 1, 0);
     if (g_vidroWidgets) {  // vidro claro (Transparente) ou na cor de destaque (Tingido), o papel de parede aparece
         if (est == L"tingido") { D2D1_COLOR_F a = ui::Accent(); tint = C(a.r, a.g, a.b, 0.42f); }
@@ -933,6 +1061,9 @@ void DefaultCell(const Widget& wd, int& rc, int& row) {
     case K_DIGITAL: rc = 0; row = 2; break;
     case K_BATTERY: rc = 2; row = 2; break;
     case K_MEMORY: rc = 2; row = 3; break;
+    case K_CPU: rc = 0; row = 4; break;
+    case K_STORAGE: rc = 1; row = 4; break;
+    case K_NETWORK: rc = 2; row = 4; break;
     }
 }
 
@@ -1071,7 +1202,7 @@ void Click(Widget& wd) {
     }
     case K_CLOCK: case K_DIGITAL: case K_WORLD: target = L"ms-clock:"; break;
     case K_BATTERY: target = L"ms-settings:batterysaver"; break;
-    case K_MEMORY: target = L"resmon.exe"; break;
+    case K_MEMORY: case K_CPU: case K_STORAGE: case K_NETWORK: target = L"resmon.exe"; break;
     case K_CALENDAR: {  // o app Calendário do WacOS (o "outlookcal:" dá erro sem o Outlook)
         std::wstring app = shell::dir + L"\\" EXE_CALENDAR;
         if (GetFileAttributesW(app.c_str()) != INVALID_FILE_ATTRIBUTES) { shell::Abrir(L"open", app.c_str(), nullptr, shell::dir.c_str(), SW_SHOWNORMAL); return; }
@@ -1241,7 +1372,7 @@ LRESULT CALLBACK TimerProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (!w.on) continue;
             if (below) PlaceAtDesktop(w);
             if (all || w.kind == K_CLOCK || w.kind == K_WORLD || w.kind == K_DIGITAL ||
-                (tick % 5 == 0 && (w.kind == K_BATTERY || w.kind == K_MEMORY))) Paint(w);
+                (tick % 5 == 0 && (w.kind == K_BATTERY || w.kind == K_MEMORY || w.kind == K_CPU || w.kind == K_STORAGE || w.kind == K_NETWORK))) Paint(w);
         }
         return 0;
     }
@@ -1304,7 +1435,10 @@ void widgets::Create(HINSTANCE hi) {
             { K_WORLD, L"mundial", L"Relógio Mundial", MEDIUM, SMALL },
             { K_SUN, L"sol", L"Nascer do Sol", SMALL, SMALL },
             { K_BATTERY, L"bateria", L"Bateria", SMALL, SMALL },
-            { K_MEMORY, L"memoria", L"Memória", SMALL, SMALL } };
+            { K_MEMORY, L"memoria", L"Memória", SMALL, SMALL },
+            { K_CPU, L"cpu", L"CPU", SMALL, SMALL },
+            { K_STORAGE, L"armazenamento", L"Armazenamento", SMALL, SMALL },
+            { K_NETWORK, L"rede", L"Rede", SMALL, SMALL } };
     g_w.reserve(g_w.size());
     g_dark = ui::Dark();
     LoadCache();
