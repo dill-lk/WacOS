@@ -573,7 +573,8 @@ bool AbrirAppIntent(const std::wstring& pergunta, std::wstring& exe, std::wstrin
         { L"weather", EXE_WEATHER, L"Weather" }, { L"clock", EXE_CLOCK, L"Clock" },
         { L"contacts", EXE_CONTACTS, L"Contacts" }, { L"textedit", EXE_TEXTEDIT, L"TextEdit" },
         { L"text edit", EXE_TEXTEDIT, L"TextEdit" }, { L"preview", EXE_PREVIEW, L"Preview" },
-        { L"activity monitor", EXE_MONITOR, L"Activity Monitor" }
+        { L"activity monitor", EXE_MONITOR, L"Activity Monitor" },
+        { L"siri", EXE_SIRI, L"Siri" }, { L"assistant", EXE_SIRI, L"Siri" }
     };
     for (const auto& app : apps) if (s == app.alias) {
         exe = app.executable;
