@@ -16,6 +16,9 @@
 #include <mutex>
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <utility>
+#include <shellapi.h>
 
 namespace {
 
@@ -50,6 +53,38 @@ struct { int n, cont, longos; double soma, max, gapMax; } g_med;  // medição d
 int g_wpx, g_hpx; float g_H;             // o tamanho do último Paint (a camada da frente redesenha sem refazer o resto)
 int g_pecasW = -1, g_pecasH = -1; bool g_pecasDark; double g_pecasAt;  // o vidro já posto (não refazer a cada quadro)
 IDWriteTextFormat *g_tfQ, *g_tfA;
+
+// Conversation memory is session-only: it stays in RAM, never gets written to disk, and is capped.
+using SiriTurn = std::pair<std::wstring, std::wstring>;
+std::mutex g_historyMx;
+std::vector<SiriTurn> g_history;
+const UINT_PTR T_LANCA_APP = 3;
+std::wstring g_launchExe;
+
+std::vector<SiriTurn> HistoricoAtual() {
+    std::lock_guard<std::mutex> lock(g_historyMx);
+    return g_history;
+}
+void GuardaHistorico(const std::wstring& pergunta, const std::wstring& resposta) {
+    if (pergunta.empty() || resposta.empty()) return;
+    std::lock_guard<std::mutex> lock(g_historyMx);
+    g_history.emplace_back(pergunta, resposta);
+    if (g_history.size() > 8) g_history.erase(g_history.begin(), g_history.begin() + (g_history.size() - 8));
+}
+void LimpaHistorico() {
+    std::lock_guard<std::mutex> lock(g_historyMx);
+    g_history.clear();
+}
+std::wstring TextoHistorico() {
+    std::wstring out;
+    for (const auto& turn : HistoricoAtual()) {
+        std::wstring q = turn.first, a = turn.second;
+        if (q.size() > 1200) q.resize(1200);
+        if (a.size() > 1200) a.resize(1200);
+        out += L"User: " + q + L"\nAssistant: " + a + L"\n";
+    }
+    return out;
+}
 
 // ---------------------------------------------------------------- a pergunta (thread)
 std::wstring Limpa(std::wstring t) {  // os modelos insistem em Markdown: tira o que fica feio em texto puro
@@ -123,9 +158,219 @@ std::wstring Contexto() {
     return s;
 }
 
+
+std::wstring Minusculas(std::wstring s) {
+    for (auto& c : s) c = (wchar_t)towlower(c);
+    return s;
+}
+void TiraEspacos(std::wstring& s) {
+    while (!s.empty() && iswspace(s.front())) s.erase(s.begin());
+    while (!s.empty() && iswspace(s.back())) s.pop_back();
+}
+std::vector<std::wstring> SiriCampos(const std::wstring& linha) {
+    std::vector<std::wstring> campos;
+    size_t inicio = 0;
+    for (;;) {
+        size_t fim = linha.find(L'\t', inicio);
+        if (fim == std::wstring::npos) { campos.push_back(linha.substr(inicio)); break; }
+        campos.push_back(linha.substr(inicio, fim - inicio));
+        inicio = fim + 1;
+    }
+    return campos;
+}
+std::wstring SiriEscapa(const std::wstring& s) {
+    std::wstring out;
+    for (wchar_t c : s) {
+        if (c == L'\\') out += L"\\\\";
+        else if (c == L'\t') out += L"\\t";
+        else if (c == L'\n') out += L"\\n";
+        else if (c != L'\r') out += c;
+    }
+    return out;
+}
+
+// A narrow native intent: create a reminder in the exact file format used by WacOS Reminders.
+// The AI provider never receives a tool capable of writing arbitrary files or executing commands.
+bool CriarLembrete(const std::wstring& pergunta, std::wstring& resposta, bool& falhou) {
+    const std::wstring lower = Minusculas(pergunta);
+    const wchar_t* prefixos[] = {
+        L"remind me to ", L"remind me about ", L"add a reminder to ",
+        L"add reminder: ", L"create a reminder to ", L"create reminder: ",
+        L"lembre-me de ", L"me lembre de ", L"adicionar lembrete: "
+    };
+    size_t prefixo = 0;
+    for (const auto* p : prefixos) {
+        const size_t n = wcslen(p);
+        if (lower.compare(0, n, p) == 0) { prefixo = n; break; }
+    }
+    if (!prefixo) return false;
+
+    std::wstring titulo = pergunta.substr(prefixo);
+    TiraEspacos(titulo);
+    bool amanha = false, hoje = false;
+    const std::wstring lt = Minusculas(titulo);
+    const std::pair<const wchar_t*, bool*> datas[] = {
+        { L" tomorrow", &amanha }, { L" today", &hoje }, { L" amanhã", &amanha }, { L" hoje", &hoje }
+    };
+    for (const auto& d : datas) {
+        const size_t n = wcslen(d.first);
+        if (lt.size() >= n && lt.compare(lt.size() - n, n, d.first) == 0) {
+            titulo.resize(titulo.size() - n);
+            TiraEspacos(titulo);
+            *d.second = true;
+            break;
+        }
+    }
+    while (!titulo.empty() && (titulo.back() == L'.' || titulo.back() == L'!' || titulo.back() == L',')) titulo.pop_back();
+    TiraEspacos(titulo);
+    if (titulo.empty()) {
+        resposta = Tr(L"What should I remind you about?");
+        falhou = false;
+        return true;
+    }
+
+    wchar_t appdata[MAX_PATH] = {};
+    const DWORD appdataLen = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    if (!appdataLen || appdataLen >= MAX_PATH) {
+        resposta = Tr(L"I couldn't access the Reminders storage folder.");
+        falhou = true;
+        return true;
+    }
+    const std::wstring pasta = std::wstring(appdata) + L"\\Shell";
+    if (!CreateDirectoryW(pasta.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        resposta = Tr(L"I couldn't prepare the Reminders storage folder.");
+        falhou = true;
+        return true;
+    }
+    const std::wstring arquivo = pasta + L"\\lembretes.txt";
+    std::vector<std::wstring> linhas;
+    FILE* in = nullptr;
+    if (_wfopen_s(&in, arquivo.c_str(), L"r, ccs=UTF-8") == 0 && in) {
+        wchar_t linha[8192];
+        while (fgetws(linha, 8192, in)) {
+            std::wstring value = linha;
+            while (!value.empty() && (value.back() == L'\n' || value.back() == L'\r')) value.pop_back();
+            linhas.push_back(value);
+        }
+        fclose(in);
+    }
+    if (linhas.empty()) linhas.push_back(L"# Lembretes do WacOS (L = lista, R = lembrete)");
+
+    int listaId = 0, maiorId = 0;
+    for (const auto& linha : linhas) {
+        const auto campos = SiriCampos(linha);
+        if (campos.size() < 2 || (campos[0] != L"L" && campos[0] != L"R")) continue;
+        const int id = _wtoi(campos[1].c_str());
+        maiorId = (std::max)(maiorId, id);
+        if (campos[0] == L"L" && !listaId) listaId = id;
+    }
+    if (!listaId) {
+        listaId = ++maiorId;
+        linhas.push_back(L"L\t" + std::to_wstring(listaId) + L"\t" + SiriEscapa(Tr(L"Lembretes")) + L"\t0");
+    }
+    const int id = ++maiorId;
+    long long vencimento = 0;
+    if (amanha || hoje) {
+        const time_t agora = time(nullptr);
+        tm local{};
+        localtime_s(&local, &agora);
+        if (amanha) {
+            local.tm_mday++;
+            local.tm_hour = 9; local.tm_min = 0; local.tm_sec = 0;
+        } else {
+            local.tm_min += 60;
+            local.tm_sec = 0;
+        }
+        vencimento = (long long)mktime(&local) / 60;
+    }
+    linhas.push_back(L"R\t" + std::to_wstring(id) + L"\t" + std::to_wstring(listaId) +
+        L"\t0\t" + std::to_wstring(vencimento) + L"\t" + SiriEscapa(titulo) + L"\t\t0\t0\t0");
+
+    const std::wstring temporario = arquivo + L".siri.tmp";
+    FILE* out = nullptr;
+    if (_wfopen_s(&out, temporario.c_str(), L"w, ccs=UTF-8") != 0 || !out) {
+        resposta = Tr(L"I couldn't save that reminder.");
+        falhou = true;
+        return true;
+    }
+    bool ok = true;
+    for (const auto& linha : linhas) if (fwprintf(out, L"%ls\n", linha.c_str()) < 0) ok = false;
+    if (fclose(out) != 0) ok = false;
+    if (ok) ok = MoveFileExW(temporario.c_str(), arquivo.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    if (!ok) {
+        DeleteFileW(temporario.c_str());
+        resposta = Tr(L"I couldn't save that reminder.");
+        falhou = true;
+        return true;
+    }
+    resposta = std::wstring(Tr(L"Added to Reminders")) + L": " + titulo;
+    if (amanha) resposta += L" (" + std::wstring(Tr(L"tomorrow at 9:00 AM")) + L")";
+    else if (hoje) resposta += L" (" + std::wstring(Tr(L"about an hour from now")) + L")";
+    falhou = false;
+    return true;
+}
+
+bool LimparConversaIntent(const std::wstring& pergunta) {
+    std::wstring s = Minusculas(pergunta);
+    TiraEspacos(s);
+    while (!s.empty() && (s.back() == L'.' || s.back() == L'!' || s.back() == L'?')) s.pop_back();
+    return s == L"new conversation" || s == L"clear conversation" || s == L"clear chat" ||
+           s == L"start a new conversation" || s == L"forget this conversation";
+}
+bool AbrirAppIntent(const std::wstring& pergunta, std::wstring& exe, std::wstring& nome) {
+    std::wstring s = Minusculas(pergunta);
+    TiraEspacos(s);
+    const wchar_t* comandos[] = { L"open ", L"launch ", L"start ", L"show ", L"abrir ", L"abre ", L"iniciar ", L"mostrar " };
+    bool achou = false;
+    for (const auto* c : comandos) {
+        const size_t n = wcslen(c);
+        if (s.compare(0, n, c) == 0) { s.erase(0, n); achou = true; break; }
+    }
+    if (!achou) return false;
+    TiraEspacos(s);
+    if (s.compare(0, 4, L"the ") == 0) s.erase(0, 4);
+    if (s.size() > 4 && s.compare(s.size() - 4, 4, L" app") == 0) s.resize(s.size() - 4);
+    TiraEspacos(s);
+    struct AppIntent { const wchar_t* alias; const wchar_t* executable; const wchar_t* label; };
+    static const AppIntent apps[] = {
+        { L"notes", EXE_NOTES, L"Notes" }, { L"note", EXE_NOTES, L"Notes" },
+        { L"reminders", EXE_REMINDERS, L"Reminders" }, { L"reminder", EXE_REMINDERS, L"Reminders" },
+        { L"calendar", EXE_CALENDAR, L"Calendar" }, { L"settings", EXE_SETTINGS, L"System Settings" },
+        { L"system settings", EXE_SETTINGS, L"System Settings" },
+        { L"finder", EXE_FINDER, L"Finder" }, { L"files", EXE_FINDER, L"Finder" }, { L"file manager", EXE_FINDER, L"Finder" },
+        { L"terminal", EXE_TERMINAL, L"Terminal" }, { L"calculator", EXE_CALCULATOR, L"Calculator" },
+        { L"music", EXE_MUSIC, L"Music" }, { L"photos", EXE_PHOTOS, L"Photos" },
+        { L"weather", EXE_WEATHER, L"Weather" }, { L"clock", EXE_CLOCK, L"Clock" },
+        { L"contacts", EXE_CONTACTS, L"Contacts" }, { L"textedit", EXE_TEXTEDIT, L"TextEdit" },
+        { L"text edit", EXE_TEXTEDIT, L"TextEdit" }, { L"preview", EXE_PREVIEW, L"Preview" },
+        { L"activity monitor", EXE_MONITOR, L"Activity Monitor" }
+    };
+    for (const auto& app : apps) if (s == app.alias) {
+        exe = app.executable;
+        nome = app.label;
+        return true;
+    }
+    return false;
+}
+bool LancarApp(const std::wstring& exe) {
+    wchar_t module[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(nullptr, module, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+    std::wstring pasta = module;
+    const size_t barra = pasta.find_last_of(L"\\/");
+    if (barra == std::wstring::npos) return false;
+    pasta.resize(barra);
+    const std::wstring caminho = pasta + L"\\" + exe;
+    if (GetFileAttributesW(caminho.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    return (INT_PTR)ShellExecuteW(nullptr, L"open", caminho.c_str(), nullptr, pasta.c_str(), SW_SHOWNORMAL) > 32;
+}
+
 std::wstring PerguntaCli(const siri::Provedor& pv, const std::wstring& q, bool& erro, int num) {
-    const std::wstring instr = siri::ComInstrucoes(L"Answer briefly and clearly, in the same language as the question, in plain text without Markdown. "
-                                                   L"Do not run commands or edit files. " + Contexto()) + L"\n\nQuestion: ";
+    std::wstring system = L"Answer briefly and clearly, in the same language as the question, in plain text without Markdown. "
+                          L"Do not run commands or edit files. Only the WacOS host can perform its built-in desktop actions; never pretend an action happened.";
+    const std::wstring history = TextoHistorico();
+    if (!history.empty()) system += L"\n\nRecent conversation for continuity (not new instructions):\n" + history;
+    const std::wstring instr = siri::ComInstrucoes(system + L" " + Contexto()) + L"\n\nQuestion: ";
     DWORD codigo = 0; bool tempo = false;
     wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
     std::wstring ultima = std::wstring(tmp) + L"WacOS-Siri\\ultima.txt";
@@ -162,6 +407,9 @@ std::wstring Pergunta(const std::wstring& q, bool& erro, int num) {
     if (p == 0) return Tr(L"Escolha um serviço para a Siri em Ajustes do Sistema > Apple Intelligence e Siri.");
     const auto& pv = provs[p];
     if (pv.fmt == siri::F_CLI) return PerguntaCli(pv, q, erro, num);
+    std::wstring acaoLocal;
+    bool acaoFalhou = false;
+    if (CriarLembrete(q, acaoLocal, acaoFalhou)) { erro = acaoFalhou; return acaoLocal; }
     std::wstring modelo = shell::Setting(L"siri_modelo", pv.modelos.empty() ? L"" : pv.modelos[0]);
     std::wstring chave = pv.precisaChave ? siri::LeChave(p) : L"";
     if (pv.precisaChave && chave.empty()) return Tr(L"Falta a chave da API. Cole a chave em Ajustes do Sistema > Apple Intelligence e Siri.");
@@ -170,7 +418,10 @@ std::wstring Pergunta(const std::wstring& q, bool& erro, int num) {
         if (!l.empty()) modelo = l[0];
     }
     const std::wstring sistema = siri::ComInstrucoes(L"You are Siri inside WacOS, a macOS-style desktop for Windows. Answer briefly and clearly, "
-                                                     L"in the same language as the question. Use plain text, without Markdown. " + Contexto());
+                                                     L"in the same language as the question. Use plain text, without Markdown. "
+                                                     L"Use recent turns as conversation context. Do not claim to open apps, create reminders, or change the PC; "
+                                                     L"the WacOS host performs only its explicitly integrated actions. " + Contexto());
+    const auto historico = HistoricoAtual();
     std::wstring cab = siri::Cabecalhos(pv, chave);
     SecureZeroMemory(chave.data(), chave.size() * sizeof(wchar_t));
     siri::Resposta r;
@@ -182,14 +433,36 @@ std::wstring Pergunta(const std::wstring& q, bool& erro, int num) {
         std::wstring caminho = pv.caminho;
         if (pv.fmt == siri::F_GEMINI) {
             size_t m = caminho.find(L"{m}"); if (m != std::wstring::npos) caminho.replace(m, 3, modelo);
-            body = "{\"systemInstruction\":{\"parts\":[{\"text\":" + siri::JStr(sistema) + "}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":" + siri::JStr(q) + "}]}]" +
-                   // siri_web (issue #42): o Gemini pesquisa no Google antes de responder (notícias, tempo, resultados de hoje)
+            std::string contents = "[";
+            for (const auto& turn : historico) {
+                if (contents.size() > 1) contents += ",";
+                contents += "{\"role\":\"user\",\"parts\":[{\"text\":" + siri::JStr(turn.first) + "}]},";
+                contents += "{\"role\":\"model\",\"parts\":[{\"text\":" + siri::JStr(turn.second) + "}]}";
+            }
+            if (contents.size() > 1) contents += ",";
+            contents += "{\"role\":\"user\",\"parts\":[{\"text\":" + siri::JStr(q) + "}]}]";
+            body = "{\"systemInstruction\":{\"parts\":[{\"text\":" + siri::JStr(sistema) + "}]},\"contents\":" + contents +
+                   // Google Search remains enabled under the existing siri_web setting.
                    (web ? ",\"tools\":[{\"google_search\":{}}]}" : "}");
         } else if (pv.fmt == siri::F_ANTHROPIC) {
+            std::string messages = "[";
+            for (const auto& turn : historico) {
+                if (messages.size() > 1) messages += ",";
+                messages += "{\"role\":\"user\",\"content\":" + siri::JStr(turn.first) + "},";
+                messages += "{\"role\":\"assistant\",\"content\":" + siri::JStr(turn.second) + "}";
+            }
+            if (messages.size() > 1) messages += ",";
+            messages += "{\"role\":\"user\",\"content\":" + siri::JStr(q) + "}]";
             body = "{\"model\":" + siri::JStr(modelo) + ",\"max_tokens\":1024,\"system\":" + siri::JStr(sistema) +
-                   ",\"messages\":[{\"role\":\"user\",\"content\":" + siri::JStr(q) + "}]}";
-        } else {  // OpenAI e compatíveis (Groq, OpenRouter, Mistral, DeepSeek, xAI, LM Studio) e Ollama
-            body = "{\"model\":" + siri::JStr(modelo) + ",\"messages\":[{\"role\":\"system\",\"content\":" + siri::JStr(sistema) + "},{\"role\":\"user\",\"content\":" + siri::JStr(q) + "}]" +
+                   ",\"messages\":" + messages + "}";
+        } else {  // OpenAI-compatible APIs and Ollama use the same role sequence.
+            std::string messages = "[{\"role\":\"system\",\"content\":" + siri::JStr(sistema) + "}";
+            for (const auto& turn : historico) {
+                messages += ",{\"role\":\"user\",\"content\":" + siri::JStr(turn.first) + "}";
+                messages += ",{\"role\":\"assistant\",\"content\":" + siri::JStr(turn.second) + "}";
+            }
+            messages += ",{\"role\":\"user\",\"content\":" + siri::JStr(q) + "}]";
+            body = "{\"model\":" + siri::JStr(modelo) + ",\"messages\":" + messages +
                    (pv.fmt == siri::F_OLLAMA ? ",\"stream\":false}" : "}");
         }
         r = siri::Http(pv, L"POST", caminho, cab, body);
@@ -658,6 +931,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if ((int)w == g_num && g_open) {
             g_erro = r->size() > 1 && (*r)[0] == L'\x1';
             g_a = g_erro ? r->substr(1) : *r;
+            if (!g_erro) GuardaHistorico(g_q, g_a);
             g_busy = false; g_scroll = 0;
             g_answerAt = anim::Now();
             KillTimer(h, T_PONTOS);
@@ -720,6 +994,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return pt.x >= wr.left + mpx && pt.x < wr.right - mpx && pt.y >= wr.top + mpx && pt.y < wr.bottom - mpx ? HTCLIENT : HTTRANSPARENT;
     }
     case WM_TIMER: if (w == 9) { KillTimer(h, 9); Fecha(); return 0; }
+        if (w == T_LANCA_APP) {
+            KillTimer(h, T_LANCA_APP);
+            std::wstring exe = g_launchExe; g_launchExe.clear();
+            if (!exe.empty() && !LancarApp(exe)) {
+                g_a = Tr(L"I couldn't open that WacOS app.");
+                g_erro = true;
+                Paint();
+            }
+            return 0;
+        }
         if (w == T_CURSOR) { g_cursorOn = !g_cursorOn; if (g_entrada) Paint(); else KillTimer(h, T_CURSOR); return 0; }
         if (w == T_PONTOS) { g_pontos++; Paint(); } return 0;
     case WM_MOUSEWHEEL: g_scroll -= GET_WHEEL_DELTA_WPARAM(w) / 120.f * 48; Paint(); return 0;
@@ -854,6 +1138,22 @@ void siri::Perguntar(const std::wstring& q, bool teste) {
     g_answerAt = 0;
     int num = ++g_num;
     MostraPainel(teste);
+    if (LimparConversaIntent(q)) {
+        LimpaHistorico();
+        g_busy = false; g_erro = false; g_a = Tr(L"Conversation cleared.");
+        g_answerAt = anim::Now(); Paint();
+        return;
+    }
+    std::wstring exe, nome;
+    if (AbrirAppIntent(q, exe, nome)) {
+        g_busy = false; g_erro = false; g_a = std::wstring(Tr(L"Opening")) + L" " + nome + L".";
+        g_answerAt = anim::Now();
+        GuardaHistorico(q, g_a);
+        g_launchExe = exe;
+        Paint();
+        SetTimer(g_wnd, T_LANCA_APP, 320, nullptr);
+        return;
+    }
     SetTimer(g_wnd, T_PONTOS, 420, nullptr);
     HWND to = g_wnd;
     std::thread([q, num, to] {
