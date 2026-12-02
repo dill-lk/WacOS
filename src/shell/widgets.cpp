@@ -621,9 +621,11 @@ void GlassText(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const std::wstr
                DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, D2D1_RECT_F r, bool dark, const wchar_t* font) {
     D2D1_RECT_F shadow = D2D1::RectF(r.left, r.top + 2, r.right, r.bottom + 2);
     D2D1_RECT_F shine = D2D1::RectF(r.left, r.top - 1, r.right, r.bottom - 1);
-    Txt(dc, br, text, size, weight, align, shadow, C(0, 0, 0, dark ? 0.42f : 0.20f), false, font);
-    Txt(dc, br, text, size, weight, align, r, dark ? C(0.92f, 0.97f, 1, 0.88f) : C(0.08f, 0.13f, 0.18f, 0.90f), false, font);
-    Txt(dc, br, text, size, weight, align, shine, C(1, 1, 1, dark ? 0.38f : 0.48f), false, font);
+    Txt(dc, br, text, size, weight, align, shadow, C(0, 0, 0, dark ? 0.52f : 0.30f), false, font);
+    Txt(dc, br, text, size, weight, align, r, dark ? C(0.92f, 0.97f, 1, 0.90f) : C(0.08f, 0.13f, 0.18f, 0.92f), false, font);
+    dc->PushAxisAlignedClip(D2D1::RectF(r.left, r.top, r.right, r.top + size * 0.55f), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    Txt(dc, br, text, size, weight, align, shine, C(1, 1, 1, dark ? 0.60f : 0.68f), false, font);
+    dc->PopAxisAlignedClip();
 }
 
 void PaintDigitalClock(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, float h, bool dark) {
