@@ -975,7 +975,7 @@ void Paint(Widget& wd) {
             replaceAll(body, L"{date}", dateText);
             D2D1_COLOR_F titleColor = dark ? WHITE : C(0.12f, 0.13f, 0.16f, 0.96f);
             D2D1_COLOR_F bodyColor = dark ? C(1, 1, 1, 0.82f) : C(0.16f, 0.17f, 0.20f, 0.82f);
-            Txt(dc, br, title, 16, DWRITE_FONT_WEIGHT_SEMIBOLD, DWRITE_TEXT_ALIGNMENT_LEADING,
+            Txt(dc, br, title, 16, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING,
                 D2D1::RectF(20, 20, wd.w - 20, 54), titleColor);
             size_t start = 0; int line = 0;
             while (start <= body.size() && line < 4) {
