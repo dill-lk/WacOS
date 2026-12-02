@@ -488,7 +488,12 @@ std::wstring BuscarArquivos(const std::wstring& consulta, bool lerConteudo) {
                 while (pos < safeTerms.size() && safeTerms[pos] == L' ') pos++;
                 size_t end = safeTerms.find(L' ', pos);
                 std::wstring word = safeTerms.substr(pos, end == std::wstring::npos ? std::wstring::npos : end - pos);
-                if (word.size() > 1) contains += (contains.empty() ? L"" : L" AND ") + L"\"" + word + L"*\"";
+                if (word.size() > 1) {
+                    if (!contains.empty()) contains += L" AND ";
+                    contains += L"\"";
+                    contains += word;
+                    contains += L"*\"";
+                }
                 if (end == std::wstring::npos) break;
                 pos = end + 1;
             }
