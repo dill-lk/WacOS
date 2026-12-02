@@ -277,6 +277,7 @@ struct AppInfo { const wchar_t* exe; const wchar_t* name; bool on; };
 static std::vector<AppInfo> g_apps = {
     { L"WacOSFinder", L"Finder", true }, { L"WacOSSettings", L"System Settings", true }, { L"WacOSActivityMonitor", L"Activity Monitor", true },
     { L"WacOSTerminal", L"Terminal", true }, { L"WacOSCalculator", L"Calculator", true }, { L"WacOSNotes", L"Notes", true },
+    { L"WacOSSiri", L"Siri", true },
     { L"WacOSScreenshot", L"Screenshot", true }, { L"WacOSPreview", L"Preview", true }, { L"WacOSReminders", L"Reminders", true },
     { L"WacOSCalendar", L"Calendar", true }, { L"WacOSTextEdit", L"TextEdit", true }, { L"WacOSClock", L"Clock", true },
     { L"WacOSWeather", L"Weather", true }, { L"WacOSContacts", L"Contacts", true }, { L"WacOSPhotos", L"Photos", true },
@@ -284,7 +285,7 @@ static std::vector<AppInfo> g_apps = {
     { L"WacOSForceQuit", L"Force Quit Applications", true },
 };
 static const wchar_t* OUR_PROCS[] = { L"WacOSFinder.exe", L"WacOSSettings.exe", L"WacOSActivityMonitor.exe", L"WacOSTerminal.exe", L"WacOSCalculator.exe",
-    L"WacOSNotes.exe", L"WacOSScreenshot.exe", L"WacOSWindow32Host.exe", L"WacOSPreview.exe", L"WacOSReminders.exe", L"WacOSCalendar.exe",
+    L"WacOSNotes.exe", L"WacOSSiri.exe", L"WacOSScreenshot.exe", L"WacOSWindow32Host.exe", L"WacOSPreview.exe", L"WacOSReminders.exe", L"WacOSCalendar.exe",
     L"WacOSTextEdit.exe", L"WacOSClock.exe", L"WacOSWeather.exe", L"WacOSContacts.exe", L"WacOSPhotos.exe", L"WacOSTimeMachine.exe",
     L"WacOSMusic.exe", L"WacOSQuickTime.exe", L"WacOSForceQuit.exe" };
 
