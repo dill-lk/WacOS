@@ -20,7 +20,7 @@
 #include <utility>
 #include <shellapi.h>
 #include <comdef.h>
-#import "C:\Program Files\Common Files\System\ado\msado15.dll" no_namespace rename("EOF", "AdoEOF")
+#import "C:\\Program Files\\Common Files\\System\\ado\\msado15.dll" no_namespace rename("EOF", "AdoEOF")
 
 namespace {
 
@@ -907,7 +907,7 @@ void Paint() {
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &br);
     if (br) {
         D2D1_RECT_F box = D2D1::RectF(0, 0, W, H);
-        if (!g_inGlass) Brilho(dc, D2D1::RectF(-1, -1, W + 1, H + 1), radius + 1, now - g_openAt, ForcaBrilho(now));
+        if (!g_inGlass && !semaforo::Aqua()) Brilho(dc, D2D1::RectF(-1, -1, W + 1, H + 1), radius + 1, now - g_openAt, ForcaBrilho(now));
         if (!g_glass) { br->SetColor(semaforo::Aqua() ? (dark ? D2D1::ColorF(0.12f, 0.13f, 0.17f, 0.97f) : D2D1::ColorF(0.94f, 0.95f, 0.98f, 0.97f)) : (dark ? D2D1::ColorF(0.16f, 0.16f, 0.17f, 0.95f) : D2D1::ColorF(0.96f, 0.96f, 0.97f, 0.95f))); dc->FillRoundedRectangle(D2D1::RoundedRect(box, radius, radius), br); }
         if (liquid::On()) liquid::Rim(dc, box, radius, dark);
         else { br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.12f)); dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), radius, radius), br, 1); }
