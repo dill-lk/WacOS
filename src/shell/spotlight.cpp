@@ -625,6 +625,7 @@ void LoadApps() {
         { EXE_FINDER, L"Finder", L"arquivos explorador explorer pastas files gerenciador de arquivos" },
         { EXE_MONITOR, L"Monitor de Atividade", L"activity monitor gerenciador de tarefas task manager processos" },
         { EXE_TERMINAL, L"Terminal", L"prompt cmd powershell console linha de comando" },
+        { EXE_SIRI, L"Siri", L"siri assistant ai intelligence voice ask helper" },
         { EXE_NOTES, L"Notas", L"notes anotacoes bloco" },
         { EXE_CALCULATOR, L"Calculadora", L"calculator calc" },
         { EXE_SCREENSHOT, L"Captura de Tela", L"screenshot print captura recorte snipping" },
