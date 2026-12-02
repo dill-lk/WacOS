@@ -777,7 +777,6 @@ void PaintStorage(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, float w, flo
     float cx=w*0.5f,cy=91,rad=34;
     br->SetColor(dark?C(1,1,1,0.15f):C(0,0,0,0.09f)); dc->DrawEllipse(D2D1::Ellipse({cx,cy},rad,rad),br,8);
     ID2D1StrokeStyle* st=RoundCaps(dc);
-    if(st){br->SetColor(pct>90?RED:C(0.40f,0.78f,0.98f)); dc->DrawArc; st->Release();}
     // A clean progress ring made from a sampled path, with rounded line caps.
     ID2D1Factory* fac=nullptr; dc->GetFactory(&fac); ID2D1PathGeometry* path=nullptr; ID2D1GeometrySink* sink=nullptr;
     if(fac&&SUCCEEDED(fac->CreatePathGeometry(&path))&&SUCCEEDED(path->Open(&sink))){
