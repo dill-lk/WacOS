@@ -388,7 +388,7 @@ void FinishMessage(bool error, std::wstring* text) {
     { std::lock_guard<std::mutex> lock(g_chatMx); g_chat.push_back({ false, *text }); }
     g_busy = false;
     g_error = error;
-    g_status = Tr(L"Ready");
+    g_status = error ? Tr(L"Needs attention") : Tr(L"Ready");
     InvalidateRect(wnd, nullptr, FALSE);
     delete text;
 }
@@ -413,7 +413,7 @@ void Send(const std::wstring& raw) {
         else if (FileSearchIntent(q, fileTerm, preview)) answer = SearchReply(fileTerm, preview);
         else if (OpenAppIntent(q, exe, appName)) {
             answer = std::wstring(Tr(L"Opening")) + L" " + appName + L".";
-            if (!LaunchWacOSApp(exe)) answer = Tr(L"I couldn't open that WacOS app.");
+            if (!LaunchWacOSApp(exe)) { answer = Tr(L"I couldn't open that WacOS app."); responseError = true; }
         }
         else if (Lower(Trim(q)) == L"what am i working on" || Lower(Trim(q)) == L"what's on my screen") {
             answer = context;
@@ -423,6 +423,7 @@ void Send(const std::wstring& raw) {
             const auto& providers = siri::Provedores();
             if (p <= 0 || p >= (int)providers.size()) {
                 answer = Tr(L"Choose a provider in System Settings > Apple Intelligence and Siri to start chatting.");
+                responseError = true;
             } else {
                 std::wstring system = L"You are Siri, the native assistant in WacOS macOS 27 Golden Gate. "
                     L"Be useful, conversational and accurate. Reply in the same language as the user's message. "
@@ -497,7 +498,7 @@ void Paint() {
     const float x0 = SIDE + 34, right = sz.width - 34;
     Text(Tr(L"Good to see you."),g_tfTitle,D2D1::RectF(x0,top+20,right,top+56),text);
     std::wstring status = g_busy ? Tr(L"Thinking…") : g_status.empty() ? Tr(L"Ready") : g_status;
-    Circle({right-7,top+38},3.5f,g_busy ? Rgb(10,132,255) : Rgb(48,209,88),true);
+    Circle({right-7,top+38},3.5f,g_busy ? Rgb(10,132,255) : g_error ? Rgb(255,69,58) : Rgb(48,209,88),true);
     Text(status,g_tfSmall,D2D1::RectF(right-145,top+22,right-18,top+54),secondary);
 
     const float bottom = sz.height - INPUT_H - 14;
