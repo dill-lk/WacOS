@@ -74,19 +74,47 @@ std::wstring LocalContext() {
     return s;
 }
 
+BOOL CALLBACK FindContextWindow(HWND h, LPARAM l) {
+    if (!IsWindowVisible(h) || (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return TRUE;
+    wchar_t exe[MAX_PATH] = {};
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD n = MAX_PATH; QueryFullProcessImageNameW(p, 0, exe, &n); CloseHandle(p);
+    }
+    const wchar_t* base = wcsrchr(exe, L'\\');
+    base = base ? base + 1 : exe;
+    if (!_wcsicmp(base, L"WacOSShell.exe") || !_wcsicmp(base, L"WacOSSiri.exe")) return TRUE;
+    *reinterpret_cast<HWND*>(l) = h;
+    return FALSE;
+}
 void CaptureActiveContext() {
     HWND h = GetForegroundWindow();
     DWORD pid = 0;
     if (h) GetWindowThreadProcessId(h, &pid);
-    if (!h || !pid || pid == GetCurrentProcessId()) return;
-    wchar_t title[512] = {}, exe[MAX_PATH] = {};
-    GetWindowTextW(h, title, (int)std::size(title));
-    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-        DWORD n = MAX_PATH;
-        QueryFullProcessImageNameW(p, 0, exe, &n);
-        CloseHandle(p);
+    wchar_t exe[MAX_PATH] = {};
+    if (pid && pid != GetCurrentProcessId()) {
+        if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            DWORD n = MAX_PATH; QueryFullProcessImageNameW(p, 0, exe, &n); CloseHandle(p);
+        }
     }
     const wchar_t* base = wcsrchr(exe, L'\\');
+    base = base ? base + 1 : exe;
+    if (!h || !pid || pid == GetCurrentProcessId() || !_wcsicmp(base, L"WacOSShell.exe")) {
+        HWND previous = nullptr;
+        EnumWindows(FindContextWindow, (LPARAM)&previous);
+        h = previous;
+    }
+    if (!h) return;
+    GetWindowThreadProcessId(h, &pid);
+    wchar_t title[512] = {};
+    exe[0] = 0;
+    GetWindowTextW(h, title, (int)std::size(title));
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD n = MAX_PATH; QueryFullProcessImageNameW(p, 0, exe, &n); CloseHandle(p);
+    }
+    base = wcsrchr(exe, L'\\');
     g_activeApp = base ? base + 1 : exe;
     g_activeTitle = title;
 }
@@ -370,6 +398,7 @@ void Send(const std::wstring& raw) {
     const std::wstring model = Setting(L"siri_modelo", L"");
     const std::wstring context = LocalContext();
     std::thread([q, history, p, model, context, target] {
+        HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         std::wstring answer, exe, appName, fileTerm;
         bool preview = false, responseError = false;
         if (ReminderIntent(q, answer)) {}
@@ -406,6 +435,7 @@ void Send(const std::wstring& raw) {
             }
         }
         if (answer.empty()) answer = Tr(L"I don't have a response for that yet.");
+        if (SUCCEEDED(com)) CoUninitialize();
         auto* posted = new std::wstring(answer);
         if (!PostMessageW(target, WM_SIRI_RESULT, responseError ? 1 : 0, (LPARAM)posted)) delete posted;
     }).detach();
