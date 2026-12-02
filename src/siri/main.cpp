@@ -466,108 +466,137 @@ void Paint() {
     g_hits.clear();
     const bool dark = Dark();
     const auto sz = Size();
-    const D2D1_COLOR_F text = dark ? Rgb(245,245,247) : Rgb(29,29,31);
-    const D2D1_COLOR_F secondary = dark ? Rgb(164,164,170) : Rgb(112,112,118);
-    const D2D1_COLOR_F line = dark ? Rgb(255,255,255,0.09f) : Rgb(0,0,0,0.08f);
-    const D2D1_COLOR_F glass = dark ? Rgb(42,42,45,0.92f) : Rgb(249,249,251,0.96f);
+    const D2D1_COLOR_F text = dark ? Rgb(246,246,248) : Rgb(28,28,30);
+    const D2D1_COLOR_F secondary = dark ? Rgb(158,158,166) : Rgb(105,105,112);
+    const D2D1_COLOR_F muted = dark ? Rgb(126,126,134) : Rgb(142,142,148);
+    const D2D1_COLOR_F divider = dark ? Rgb(255,255,255,0.075f) : Rgb(0,0,0,0.07f);
+    const D2D1_COLOR_F panel = dark ? Rgb(37,37,40,0.96f) : Rgb(245,245,248,0.98f);
+    const D2D1_COLOR_F card = dark ? Rgb(43,43,47,0.94f) : Rgb(255,255,255,0.94f);
+    const D2D1_COLOR_F accent = Rgb(10,132,255);
     const float top = BAR > 0 ? BAR : 0;
-    Fill(D2D1::RectF(0,0,sz.width,sz.height), dark ? Rgb(28,28,30) : Rgb(250,250,252));
-    Fill(D2D1::RectF(0,top,SIDE,sz.height), dark ? Rgb(35,35,38,0.97f) : Rgb(241,241,245,0.98f));
-    Fill(D2D1::RectF(SIDE-0.5f,top,SIDE,sz.height), line);
-    Text(L"Siri", g_tfTitle, D2D1::RectF(24,top+18,SIDE-20,top+52), text);
-    Text(Tr(L"PERSONAL ASSISTANT"), g_tfSmall, D2D1::RectF(24,top+48,SIDE-20,top+68), secondary);
+    const float side = SIDE;
+    const float x0 = side + 38.f, right = sz.width - 38.f;
+    const float contentW = (std::max)(0.f, right - x0);
 
-    D2D1_RECT_F newChat = D2D1::RectF(16,top+86,SIDE-16,top+132);
-    GlassButton(newChat,dark);
-    Text(L"+", g_tfButton, D2D1::RectF(28,newChat.top,54,newChat.bottom), Rgb(10,132,255));
-    Text(Tr(L"New conversation"),g_tfButton,D2D1::RectF(58,newChat.top,SIDE-25,newChat.bottom),text);
+    Fill(D2D1::RectF(0,0,sz.width,sz.height), dark ? Rgb(25,25,27) : Rgb(250,250,252));
+    Fill(D2D1::RectF(0,top,side,sz.height), dark ? Rgb(31,31,34,0.98f) : Rgb(243,243,247,0.98f));
+    Fill(D2D1::RectF(side-0.5f,top,side,sz.height), divider);
+
+    // Sidebar identity and conversation controls.
+    Text(L"Siri", g_tfTitle, D2D1::RectF(24,top+18,side-20,top+50), text);
+    Text(L"YOUR PERSONAL ASSISTANT", g_tfSmall, D2D1::RectF(25,top+49,side-16,top+68), muted);
+
+    D2D1_RECT_F newChat = D2D1::RectF(18,top+91,side-18,top+139);
+    Fill(newChat, dark ? Rgb(54,54,58) : Rgb(255,255,255), 13);
+    br->SetColor(divider); rt->DrawRoundedRectangle(D2D1::RoundedRect(newChat,13,13),br,0.8f);
+    Circle({newChat.left+20,(newChat.top+newChat.bottom)/2},8,accent,false,1.7f);
+    rt->DrawLine({newChat.left+16,(newChat.top+newChat.bottom)/2},{newChat.left+24,(newChat.top+newChat.bottom)/2},br,1.5f);
+    rt->DrawLine({newChat.left+20,(newChat.top+newChat.bottom)/2-4},{newChat.left+20,(newChat.top+newChat.bottom)/2+4},br,1.5f);
+    Text(L"New conversation",g_tfButton,D2D1_RECT_F(newChat.left+40,newChat.top,newChat.right-10,newChat.bottom),text);
     g_hits.push_back({H_NEW,newChat});
 
-    Text(Tr(L"YOUR ASSISTANT"),g_tfSmall,D2D1::RectF(22,top+158,SIDE-16,top+180),secondary);
-    D2D1_RECT_F provider = D2D1::RectF(16,top+188,SIDE-16,top+242);
-    Fill(provider,glass,12);
-    Text(siri::Provedores()[Provider()].nome,g_tfButton,D2D1::RectF(provider.left+12,provider.top+5,provider.right-36,provider.bottom-5),text);
-    Text(L"⌄",g_tfButton,D2D1::RectF(provider.right-34,provider.top,provider.right-8,provider.bottom),secondary);
+    Text(L"ASSISTANT",g_tfSmall,D2D1_RECT_F(24,top+169,side-18,top+190),muted);
+    D2D1_RECT_F provider = D2D1::RectF(18,top+199,side-18,top+250);
+    Fill(provider,panel,12);
+    br->SetColor(divider); rt->DrawRoundedRectangle(D2D1::RoundedRect(provider,12,12),br,0.8f);
+    Text(siri::Provedores()[Provider()].nome,g_tfButton,D2D1_RECT_F(provider.left+13,provider.top+4,provider.right-35,provider.bottom-4),text);
+    Text(L"⌄",g_tfButton,D2D1_RECT_F(provider.right-30,provider.top,provider.right-10,provider.bottom),secondary);
     g_hits.push_back({H_PROVIDER,provider});
 
-    Text(Tr(L"CAPABILITIES"),g_tfSmall,D2D1::RectF(22,top+276,SIDE-16,top+298),secondary);
-    const wchar_t* cap[] = { L"⌕  Search indexed files", L"◷  Create reminders", L"↗  Open WacOS apps", L"◉  Active-window context" };
+    Text(L"BUILT-IN TOOLS",g_tfSmall,D2D1_RECT_F(24,top+281,side-18,top+302),muted);
+    const wchar_t* cap[] = { L"⌕   Search files", L"◷   Create reminders", L"↗   Open WacOS apps", L"◉   Screen context" };
     for(int i=0;i<4;i++)
-        Text(cap[i],g_tfSub,D2D1::RectF(24,top+308+i*32,SIDE-12,top+336+i*32),secondary);
+        Text(cap[i],g_tfSub,D2D1_RECT_F(25,top+315+i*34,side-12,top+341+i*34),secondary);
 
-    const float x0 = SIDE + 34, right = sz.width - 34;
-    Text(Tr(L"Good to see you."),g_tfTitle,D2D1::RectF(x0,top+20,right,top+56),text);
-    std::wstring status = g_busy ? Tr(L"Thinking…") : g_status.empty() ? Tr(L"Ready") : g_status;
-    Circle({right-7,top+38},3.5f,g_busy ? Rgb(10,132,255) : g_error ? Rgb(255,69,58) : Rgb(48,209,88),true);
-    Text(status,g_tfSmall,D2D1::RectF(right-145,top+22,right-18,top+54),secondary);
+    // Quiet toolbar: no duplicate greeting or oversized status treatment.
+    Text(L"Siri",g_tfButton,D2D1_RECT_F(x0,top+20,x0+90,top+48),secondary);
+    const std::wstring status = g_busy ? Tr(L"Working…") : g_status.empty() ? Tr(L"Ready") : g_status;
+    const float statusW = 120.f;
+    Circle({right-statusW+4,top+34},3.5f,g_busy?accent:g_error?Rgb(255,69,58):Rgb(48,209,88),true);
+    Text(status,g_tfSmall,D2D1_RECT_F(right-statusW+16,top+20,right,top+48),secondary);
 
-    const float bottom = sz.height - INPUT_H - 14;
+    const float inputTop = sz.height - INPUT_H - 12.f;
+    const float viewTop = top + 62.f;
+    const float viewBottom = inputTop - 18.f;
+
     if (g_chat.empty()) {
-        Text(Tr(L"How can I help?"),g_tfGreeting,D2D1::RectF(x0,top+130,right,top+190),text);
-        Text(Tr(L"Ask a question, find a file, or get something done."),g_tfSub,D2D1::RectF(x0,top+185,right,top+218),secondary);
-        struct Suggest { const wchar_t* title; const wchar_t* desc; int id; };
+        // Welcome content is centered in the usable canvas, with a compact hierarchy.
+        const float center = (x0 + right) * 0.5f;
+        const float heroY = top + (std::max)(112.f,(viewBottom-top)*0.22f);
+        Text(L"How can I help?",g_tfGreeting,D2D1::RectF(x0,heroY, right,heroY+54),text);
+        Text(L"Ask me anything, find a file, or get something done.",g_tfSub,
+             D2D1::RectF(x0,heroY+58,right,heroY+88),secondary);
+
+        const float gap = 14.f;
+        const float cw = (contentW-gap*2)/3.f;
+        struct Suggest { const wchar_t* symbol; const wchar_t* title; const wchar_t* desc; int id; };
         Suggest cards[] = {
-            { L"Find a file", L"Search indexed documents on this PC", H_SUGGEST_FILES },
-            { L"Create a reminder", L"Add a task to WacOS Reminders", H_SUGGEST_REMINDER },
-            { L"What's on my screen?", L"Use the active app and window context", H_SUGGEST_CONTEXT }
+            { L"⌕", L"Find a file", L"Search your indexed documents", H_SUGGEST_FILES },
+            { L"◷", L"Create a reminder", L"Save something for later", H_SUGGEST_REMINDER },
+            { L"◉", L"Screen context", L"Ask about your active app", H_SUGGEST_CONTEXT }
         };
-        const float gap = 14, cw = (right-x0-gap*2)/3;
-        for(int i=0;i<3;i++){
-            D2D1_RECT_F r = D2D1::RectF(x0+i*(cw+gap),top+250,x0+i*(cw+gap)+cw,top+350);
-            Fill(r,glass,14); Fill(D2D1::RectF(r.left,r.top,r.right,r.top+2),Rgb(10,132,255));
-            Text(cards[i].title,g_tfButton,D2D1::RectF(r.left+14,r.top+18,r.right-12,r.top+47),text);
-            Text(cards[i].desc,g_tfSmall,D2D1::RectF(r.left+14,r.top+50,r.right-12,r.bottom-12),secondary);
+        const float cardY = heroY + 128.f;
+        for(int i=0;i<3;i++) {
+            D2D1_RECT_F r = D2D1::RectF(x0+i*(cw+gap),cardY,x0+i*(cw+gap)+cw,cardY+116.f);
+            Fill(r,card,15);
+            br->SetColor(divider); rt->DrawRoundedRectangle(D2D1::RoundedRect(r,15,15),br,0.8f);
+            Circle({r.left+27,r.top+27},13,dark?Rgb(10,132,255,0.17f):Rgb(10,132,255,0.10f),true);
+            Text(cards[i].symbol,g_tfButton,D2D1_RECT_F(r.left+14,r.top+13,r.left+40,r.top+41),accent);
+            Text(cards[i].title,g_tfButton,D2D1_RECT_F(r.left+17,r.top+51,r.right-12,r.top+77),text);
+            Text(cards[i].desc,g_tfSmall,D2D1_RECT_F(r.left+17,r.top+79,r.right-12,r.bottom-12),secondary);
             g_hits.push_back({cards[i].id,r});
         }
+        Text(L"Powered by your selected AI provider",g_tfSmall,
+             D2D1_RECT_F(x0,cardY+132,right,cardY+154),muted);
     } else {
-        const float width = (std::min)(760.f, right-x0);
-        float y = top + 22 - g_scroll;
-        const float viewTop = top + 12, viewBottom = bottom - 8;
-        rt->PushAxisAlignedClip(D2D1::RectF(SIDE + 16, viewTop, sz.width - 12, viewBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        for (const auto& msg : g_chat) {
-            float bubbleW = msg.user ? width * 0.78f : width;
-            float left = msg.user ? right - bubbleW : x0;
-            float tx = 16, ty = 12;
-            float hh = TextHeight(msg.text,g_tfBody,bubbleW-tx*2);
-            D2D1_RECT_F r = D2D1::RectF(left,y,left+bubbleW,y+hh+ty*2);
-            Fill(r,msg.user ? (dark ? Rgb(57,68,92) : Rgb(226,235,251)) : glass,14);
-            if (!msg.user) {
-                D2D1_RECT_F stripe = D2D1::RectF(r.left,r.top,r.left+3,r.bottom);
-                Fill(stripe,Rgb(10,132,255),2);
+        const float width = (std::min)(780.f,contentW);
+        float y = viewTop + 8.f - g_scroll;
+        rt->PushAxisAlignedClip(D2D1::RectF(side+18,viewTop,sz.width-14,viewBottom),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        for(const auto& msg:g_chat) {
+            const float bubbleW = msg.user ? width*0.76f : width;
+            const float left = msg.user ? right-bubbleW : x0;
+            const float padX = 17.f, padY = 13.f;
+            const float hh = TextHeight(msg.text,g_tfBody,bubbleW-padX*2);
+            D2D1_RECT_F r = D2D1::RectF(left,y,left+bubbleW,y+hh+padY*2);
+            Fill(r,msg.user?(dark?Rgb(48,65,91):Rgb(225,237,253)):card,15);
+            if(!msg.user) {
+                br->SetColor(divider); rt->DrawRoundedRectangle(D2D1::RoundedRect(r,15,15),br,0.8f);
             }
             if(r.bottom>viewTop && r.top<viewBottom)
-                Text(msg.text,g_tfBody,D2D1::RectF(r.left+tx,r.top+ty,r.right-tx,r.bottom-ty),text);
-            y = r.bottom + 15;
+                Text(msg.text,g_tfBody,D2D1_RECT_F(r.left+padX,r.top+padY,r.right-padX,r.bottom-padY),text);
+            y = r.bottom+16.f;
         }
-        if (g_busy) {
-            D2D1_RECT_F r = D2D1::RectF(x0,y,x0+210,y+46);
-            Fill(r,glass,14);
-            Text(Tr(L"Siri is thinking…"),g_tfSub,D2D1::RectF(r.left+14,r.top,r.right-12,r.bottom),secondary);
-            y = r.bottom + 12;
+        if(g_busy) {
+            D2D1_RECT_F r=D2D1::RectF(x0,y,x0+190,y+42);
+            Fill(r,card,14);
+            Text(L"Thinking…",g_tfSub,D2D1_RECT_F(r.left+15,r.top,r.right-10,r.bottom),secondary);
+            y=r.bottom+12;
         }
         rt->PopAxisAlignedClip();
-        g_contentH = y + g_scroll;
-        float viewH = viewBottom-viewTop;
-        g_scroll = std::clamp(g_scroll,0.f,(std::max)(0.f,g_contentH-viewH));
-        if (g_contentH > viewH) {
-            float bh=(std::max)(22.f,viewH*viewH/g_contentH);
-            float by=viewTop+(viewH-bh)*(g_scroll/(g_contentH-viewH));
-            Fill(D2D1::RectF(sz.width-8,by,sz.width-4,by+bh),secondary,3);
+        g_contentH=y+g_scroll;
+        const float vh=viewBottom-viewTop;
+        g_scroll=std::clamp(g_scroll,0.f,(std::max)(0.f,g_contentH-vh));
+        if(g_contentH>vh) {
+            const float bh=(std::max)(22.f,vh*vh/g_contentH);
+            const float by=viewTop+(vh-bh)*(g_scroll/(g_contentH-vh));
+            Fill(D2D1::RectF(sz.width-8,by,sz.width-4,by+bh),muted,3);
         }
     }
 
-    D2D1_RECT_F input = D2D1::RectF(SIDE+26,sz.height-INPUT_H,sz.width-28,sz.height-18);
-    Fill(input,glass,20);
-    Fill(D2D1::RectF(input.left+1,input.top+1,input.right-1,input.top+2),line,1);
-    if (!field.h) Text(Tr(L"Ask Siri anything…"),g_tfSub,D2D1::RectF(input.left+18,input.top+8,input.right-90,input.bottom-8),secondary);
-    D2D1_RECT_F send = D2D1::RectF(input.right-58,input.top+10,input.right-12,input.bottom-10);
-    Fill(send, g_busy ? secondary : Rgb(10,132,255),18);
-    Text(L"↑",g_tfButton,D2D1::RectF(send.left,send.top,send.right,send.bottom),Rgb(255,255,255));
+    // Floating composer: subtle outline, clear placeholder, compact send control.
+    D2D1_RECT_F input=D2D1::RectF(side+28,sz.height-INPUT_H,sz.width-28,sz.height-17);
+    Fill(input,dark?Rgb(39,39,42,0.98f):Rgb(255,255,255,0.98f),22);
+    br->SetColor(dark?Rgb(255,255,255,0.10f):Rgb(0,0,0,0.09f));
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(input,22,22),br,0.8f);
+    if(!field.h)
+        Text(L"Message Siri…",g_tfSub,D2D1_RECT_F(input.left+20,input.top+8,input.right-86,input.bottom-8),secondary);
+    D2D1_RECT_F send=D2D1::RectF(input.right-57,input.top+10,input.right-11,input.bottom-10);
+    Fill(send,g_busy?muted:accent,18);
+    Text(L"↑",g_tfButton,D2D1_RECT_F(send.left,send.top,send.right,send.bottom),Rgb(255,255,255));
     g_hits.push_back({H_INPUT,input});
     g_hits.push_back({H_SEND,send});
     EndPaint();
 }
-
 void ProviderMenu(HWND h) {
     HMENU menu = CreatePopupMenu();
     const auto& p = siri::Provedores();
