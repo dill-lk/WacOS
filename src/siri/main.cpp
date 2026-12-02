@@ -165,8 +165,11 @@ std::wstring ReadTextFile(const std::wstring& path) {
     CloseHandle(h);
     if (!ok || !got) return L"";
     size_t off = 0;
-    if (got >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
-        return std::wstring((wchar_t*)(bytes.data() + 2), (got - 2) / 2);
+    if (got >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        std::wstring wide((got - 2) / sizeof(wchar_t), L'\0');
+        if (!wide.empty()) memcpy(wide.data(), bytes.data() + 2, wide.size() * sizeof(wchar_t));
+        return wide;
+    }
     if (got >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) off = 3;
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char*)bytes.data() + off, (int)(got - off), nullptr, 0);
     if (n <= 0) return L"";
@@ -231,7 +234,8 @@ std::vector<std::wstring> SearchFiles(const std::wstring& query) {
     return found;
 }
 bool FileSearchIntent(const std::wstring& q, std::wstring& term, bool& preview) {
-    std::wstring low = Lower(Trim(q));
+    const std::wstring clean = Trim(q);
+    std::wstring low = Lower(clean);
     const wchar_t* prefixes[] = {
         L"search my files for ", L"search files for ", L"find my files for ",
         L"find files for ", L"find file ", L"find documents about ",
@@ -240,7 +244,7 @@ bool FileSearchIntent(const std::wstring& q, std::wstring& term, bool& preview) 
     for (const auto* prefix : prefixes) {
         size_t n = wcslen(prefix);
         if (low.compare(0, n, prefix) == 0) {
-            term = Trim(q.substr(n));
+            term = Trim(clean.substr(n));
             preview = low.find(L"read ") == 0 || low.find(L"summarize ") == 0;
             return !term.empty();
         }
@@ -270,7 +274,8 @@ std::wstring SearchReply(const std::wstring& term, bool preview) {
 }
 
 bool ReminderIntent(const std::wstring& q, std::wstring& reply) {
-    std::wstring low = Lower(q);
+    const std::wstring clean = Trim(q);
+    std::wstring low = Lower(clean);
     const wchar_t* prefixes[] = { L"remind me to ", L"remind me about ", L"add reminder: ", L"create reminder: " };
     size_t prefix = 0;
     for (const auto* p : prefixes) {
@@ -278,7 +283,7 @@ bool ReminderIntent(const std::wstring& q, std::wstring& reply) {
         if (low.compare(0, n, p) == 0) { prefix = n; break; }
     }
     if (!prefix) return false;
-    std::wstring title = Trim(q.substr(prefix));
+    std::wstring title = Trim(clean.substr(prefix));
     if (title.empty()) { reply = Tr(L"What should I remind you about?"); return true; }
     bool tomorrow = false, today = false;
     std::wstring ltitle = Lower(title);
@@ -515,6 +520,7 @@ void Paint() {
         const float width = (std::min)(760.f, right-x0);
         float y = top + 22 - g_scroll;
         const float viewTop = top + 12, viewBottom = bottom - 8;
+        rt->PushAxisAlignedClip(D2D1::RectF(SIDE + 16, viewTop, sz.width - 12, viewBottom), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         for (const auto& msg : g_chat) {
             float bubbleW = msg.user ? width * 0.78f : width;
             float left = msg.user ? right - bubbleW : x0;
@@ -536,6 +542,7 @@ void Paint() {
             Text(Tr(L"Siri is thinking…"),g_tfSub,D2D1::RectF(r.left+14,r.top,r.right-12,r.bottom),secondary);
             y = r.bottom + 12;
         }
+        rt->PopAxisAlignedClip();
         g_contentH = y + g_scroll;
         float viewH = viewBottom-viewTop;
         g_scroll = std::clamp(g_scroll,0.f,(std::max)(0.f,g_contentH-viewH));
