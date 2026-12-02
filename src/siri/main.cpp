@@ -66,7 +66,7 @@ std::wstring LocalContext() {
     SYSTEMTIME st{}; GetLocalTime(&st);
     wchar_t date[100] = {}, time[32] = {};
     GetDateFormatEx(L"en-US", 0, &st, L"dddd, MMMM d, yyyy", date, 100, nullptr);
-    GetTimeFormatEx(L"en-US", 0, &st, L"HH:mm", time, 32, nullptr);
+    GetTimeFormatEx(L"en-US", 0, &st, L"HH:mm", time, 32);
     std::wstring s = L"Current local date and time: " + std::wstring(date) + L", " + time + L".";
     if (!g_activeApp.empty() || !g_activeTitle.empty()) {
         s += L" The app that was active just before Siri opened is ";
@@ -202,7 +202,7 @@ std::vector<std::wstring> SearchFiles(const std::wstring& query) {
         while (at < terms.size() && terms[at] == L' ') at++;
         size_t end = terms.find(L' ', at);
         std::wstring word = terms.substr(at, end == std::wstring::npos ? std::wstring::npos : end - at);
-        if (word.size() > 1) contains += (contains.empty() ? L"" : L" AND ") + L"\"" + word + L"*\"";
+        if (word.size() > 1) { if (!contains.empty()) contains += L" AND "; contains += L"\"" + word + L"*\""; }
         if (end == std::wstring::npos) break;
         at = end + 1;
     }
@@ -603,7 +603,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l) {
     case WM_DPICHANGED: OnDpi(w,l); return 0;
     case WM_SETTINGCHANGE: InvalidateRect(h,nullptr,FALSE); return 0;
     case WM_CTLCOLOREDIT: return FieldColors((HDC)w,Dark()?RGB(42,42,45):RGB(249,249,251));
-    case WM_FIELDLOST: if(field.h && GetFocus()!=field.h) FieldEnd(0); return 0;
+    case WM_APP + 77: if(field.h && GetFocus()!=field.h) FieldEnd(0); return 0;
     case WM_SIRI_RESULT: FinishMessage(w != 0, (std::wstring*)l); return 0;
     case WM_MOUSEWHEEL: {
         g_scroll -= GET_WHEEL_DELTA_WPARAM(w)/120.f*52.f;
