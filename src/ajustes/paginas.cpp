@@ -2054,6 +2054,7 @@ Page Widgets() {
                 std::wstring b = Setting((base + L"body").c_str(), L"");
                 return t.empty() ? L"Não configurado" : (b.empty() ? L"Widget Liquid Glass" : b);
             }),
+            Flag(L"Mostrar na Mesa", (base + L"on").c_str(), L"1"),
             Button(L"Editar conteúdo", L"Editar…", [i] { EditarWidgetPersonalizado(i); }),
             Button(L"Remover widget", L"Remover", [i] {
                 const std::wstring b = L"widget.custom" + std::to_wstring(i) + L".";
