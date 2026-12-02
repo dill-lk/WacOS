@@ -2004,6 +2004,69 @@ Page PersonalizarMesa() {
 }
 
 // ================= Mesa e Dock
+// ================= Widgets: biblioteca e editor de widgets Liquid Glass
+static void EditarWidgetPersonalizado(int slot) {
+    const std::wstring base = L"widget.custom" + std::to_wstring(slot) + L".";
+    const std::wstring atual = Setting((base + L"title").c_str(), L"");
+    AskText(L"Nome do Widget", L"Escolha um título curto para o seu widget.", L"Continuar", false,
+        [base](const std::wstring& titulo) {
+            if (titulo.empty() || titulo.size() > 40) {
+                MessageBoxW(Window(), L"Use um título entre 1 e 40 caracteres.", L"Widget", MB_OK | MB_ICONINFORMATION);
+                return;
+            }
+            AskText(L"Conteúdo do Widget", L"Escreva o texto. Você pode usar {time} e {date} para mostrar a hora e a data atuais.", L"Salvar Widget", false,
+                [base, titulo](const std::wstring& corpo) {
+                    if (corpo.size() > 180) {
+                        MessageBoxW(Window(), L"O conteúdo pode ter no máximo 180 caracteres.", L"Widget", MB_OK | MB_ICONINFORMATION);
+                        return;
+                    }
+                    SetSetting((base + L"title").c_str(), titulo);
+                    SetSetting((base + L"body").c_str(), corpo);
+                    SetSetting((base + L"on").c_str(), L"1");
+                    Rebuild();
+                }, Setting((base + L"body").c_str(), L""));
+        }, atual);
+}
+static void RemoverWidgetPersonalizado(int slot) {
+    const std::wstring base = L"widget.custom" + std::to_wstring(slot) + L".";
+    SetSetting((base + L"title").c_str(), L"");
+    SetSetting((base + L"body").c_str(), L"");
+    SetSetting((base + L"on").c_str(), L"0");
+    Rebuild();
+}
+Page Widgets() {
+    Page p;
+    p.groups.push_back(G({ Note(L"Gerencie os widgets da Mesa e crie cartões próprios. Seus widgets usam o material Liquid Glass do WacOS e ficam salvos no seu perfil.") }, L"Widgets"));
+    p.groups.push_back(G({
+        Flag(L"Tempo", L"widget.tempo.on", L"1"), Flag(L"Relógio", L"widget.relogio.on", L"1"),
+        Flag(L"Relógio Digital", L"widget.relogio_digital.on", L"1"), Flag(L"Calendário", L"widget.calendario.on", L"1"),
+        Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1"),
+        Flag(L"Bateria", L"widget.bateria.on", L"0"), Flag(L"Memória", L"widget.memoria.on", L"0"),
+        Flag(L"Notas e Lembretes", L"widget.notas_lembretes.on", L"1")
+    }, L"Widgets do WacOS"));
+    for (int i = 1; i <= 4; ++i) {
+        std::wstring base = L"widget.custom" + std::to_wstring(i) + L".";
+        std::wstring title = Setting((base + L"title").c_str(), L"");
+        std::wstring label = title.empty() ? L"Widget Personalizado " + std::to_wstring(i) : title;
+        p.groups.push_back(G({
+            Value(L"Prévia", [base] {
+                std::wstring t = Setting((base + L"title").c_str(), L"");
+                std::wstring b = Setting((base + L"body").c_str(), L"");
+                return t.empty() ? L"Não configurado" : (b.empty() ? L"Widget Liquid Glass" : b);
+            }),
+            Button(L"Editar conteúdo", L"Editar…", [i] { EditarWidgetPersonalizado(i); }),
+            Button(L"Remover widget", L"Remover", [i] {
+                const std::wstring b = L"widget.custom" + std::to_wstring(i) + L".";
+                if (Setting((b + L"title").c_str(), L"").empty()) return;
+                if (MessageBoxW(Window(), L"Remover este widget da Mesa?", L"Widgets", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+                    RemoverWidgetPersonalizado(i);
+            })
+        }, label));
+    }
+    p.groups.push_back(G({ Note(L"Widgets personalizados são cartões de texto seguros: não executam scripts nem comandos. Tokens disponíveis: {time} e {date}.") }, L"Seu próprio widget"));
+    return p;
+}
+
 Page MesaDock() {
     Page p;
     auto num = [](const wchar_t* k, const wchar_t* d) { return (float)_wtof(Setting(k, d).c_str()); };
@@ -2903,6 +2966,7 @@ std::vector<SideItem>& SidebarItems() {
         { L"Central de Controle", 0xE9E9, C_GRAY, CentralControle, 1, L"barra de menus relógio ícones microfone câmera", L"central" },
         { L"Ilha Dinâmica", 0xE7F4, 0x1C1C1E, IlhaDinamica, 1, L"notch ilha dinâmica música timer copiado estante", L"ilha" },
         { L"Mesa e Dock", 0xE7F4, 0x1C1C1E, MesaDock, 1, L"dock tamanho ampliação ocultar janelas", L"dock" },
+        { L"Widgets", 0xE74C, C_CYAN, Widgets, 1, L"widgets mesa cartões liquid glass personalizados criar editar", L"widgets" },
         { L"Telas", 0xE706, C_BLUE, Telas, 1, L"monitor brilho resolução escala night shift", L"telas" },
         { L"Protetor de Tela", 0xE8B9, C_CYAN, Protetor, 1, L"proteção de tela", L"protetor" },
         { L"Spotlight", 0xE721, C_GRAY, Spotlight, 1, L"pesquisa busca índice", L"spotlight" },
@@ -2935,7 +2999,7 @@ std::wstring SymbolFor(const std::wstring& label) {
         { L"Geral", L"gearshape.fill" }, { L"Experimental", L"sparkles" }, { L"Acessibilidade", L"accessibility" }, { L"Aparência", L"circle.lefthalf.filled" },
         { L"Apple Intelligence e Siri", L"apple.intelligence" }, { L"Siri", L"apple.intelligence" }, { L"Assistente e Fala", L"apple.intelligence" }, { L"Central de Controle", L"switch.2" },
         { L"Ilha Dinâmica", L"menubar.dock.rectangle" }, { L"Mostrar o uso do microfone e da câmera", L"microphone.fill" },
-        { L"Mesa e Dock", L"dock.rectangle" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
+        { L"Mesa e Dock", L"dock.rectangle" }, { L"Widgets", L"rectangle.3.group" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
         { L"Spotlight", L"magnifyingglass" }, { L"Imagem de Fundo", L"camera.macro" }, { L"Notificações", L"bell.badge.fill" },
         { L"Som", L"speaker.wave.3.fill" }, { L"Foco", L"moon.fill" }, { L"Tempo de Uso", L"hourglass" }, { L"Tela Bloqueada", L"lock.fill" },
         { L"Privacidade e Segurança", L"hand.raised.fill" }, { L"Touch ID e Senha", L"touchid" }, { L"Windows Hello e Senha", L"touchid" },
