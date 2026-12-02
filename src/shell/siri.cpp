@@ -1235,11 +1235,17 @@ bool siri::Pronta() {
 
 BOOL CALLBACK JanelaContextoProc(HWND h, LPARAM l) {
     auto* encontrado = reinterpret_cast<HWND*>(l);
-    if (!IsWindowVisible(h)) return TRUE;
+    if (!IsWindowVisible(h) || (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
     if (!pid || pid == GetCurrentProcessId()) return TRUE;
-    if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    wchar_t exe[MAX_PATH] = {};
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD n = MAX_PATH; QueryFullProcessImageNameW(p, 0, exe, &n); CloseHandle(p);
+    }
+    const wchar_t* base = wcsrchr(exe, L'\\');
+    base = base ? base + 1 : exe;
+    if (!_wcsicmp(base, L"WacOSShell.exe") || !_wcsicmp(base, L"WacOSSiri.exe")) return TRUE;
     *encontrado = h;
     return FALSE;
 }
