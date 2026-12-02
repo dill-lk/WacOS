@@ -31,7 +31,7 @@ inline float WidgetRadius() { return liquid::On() ? 26.f : RADIUS_SEQ; }  // Tah
 const UINT WM_WX_READY = WM_APP + 60;
 const float PI = 3.14159265f;
 
-enum Kind { K_WORLD, K_WEATHER, K_CLOCK, K_DIGITAL, K_CALENDAR, K_SUN, K_BATTERY, K_MEMORY, K_NOTES };
+enum Kind { K_WORLD, K_WEATHER, K_CLOCK, K_DIGITAL, K_CALENDAR, K_SUN, K_BATTERY, K_MEMORY, K_NOTES, K_CUSTOM };
 struct Widget {
     Kind kind; const wchar_t* id; const wchar_t* name; float w, h;
     HWND wnd = nullptr, back = nullptr;
@@ -956,6 +956,39 @@ void Paint(Widget& wd) {
         case K_BATTERY: PaintBattery(dc, br, wd.w, wd.h, dark); break;
         case K_MEMORY: PaintMemory(dc, br, wd.w, wd.h, dark); break;
         case K_NOTES: PaintNotes(dc, br, wd.w, wd.h, dark); break;
+        case K_CUSTOM: {
+            std::wstring base = std::wstring(L"widget.") + wd.id + L".";
+            std::wstring title = shell::Setting((base + L"title").c_str(), L"");
+            std::wstring body = shell::Setting((base + L"body").c_str(), L"");
+            SYSTEMTIME now{}; GetLocalTime(&now);
+            wchar_t timeText[16]{}, dateText[24]{};
+            swprintf_s(timeText, L"%02u:%02u", now.wHour, now.wMinute);
+            swprintf_s(dateText, L"%02u/%02u/%04u", now.wDay, now.wMonth, now.wYear);
+            auto replaceAll = [](std::wstring& value, const std::wstring& token, const std::wstring& with) {
+                size_t at = 0;
+                while ((at = value.find(token, at)) != std::wstring::npos) {
+                    value.replace(at, token.size(), with);
+                    at += with.size();
+                }
+            };
+            replaceAll(body, L"{time}", timeText);
+            replaceAll(body, L"{date}", dateText);
+            D2D1_COLOR_F titleColor = dark ? WHITE : C(0.12f, 0.13f, 0.16f, 0.96f);
+            D2D1_COLOR_F bodyColor = dark ? C(1, 1, 1, 0.82f) : C(0.16f, 0.17f, 0.20f, 0.82f);
+            Txt(dc, br, title, 16, DWRITE_FONT_WEIGHT_SEMIBOLD, DWRITE_TEXT_ALIGNMENT_LEADING,
+                D2D1::RectF(20, 20, wd.w - 20, 54), titleColor);
+            size_t start = 0; int line = 0;
+            while (start <= body.size() && line < 4) {
+                size_t end = body.find(L'\n', start);
+                std::wstring part = body.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+                Txt(dc, br, part, 12, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    D2D1::RectF(20, 60 + line * 22.f, wd.w - 20, 82 + line * 22.f), bodyColor);
+                ++line;
+                if (end == std::wstring::npos) break;
+                start = end + 1;
+            }
+            break;
+        }
         }
         if (wd.kind != K_DIGITAL && liquid::On()) liquid::Rim(dc, D2D1::RectF(0, 0, wd.w, wd.h), WidgetRadius(), dark, 0.9f);  // Tahoe: contorno especular
         else if (wd.kind != K_DIGITAL && dark) {  // borda clarinha do vidro
@@ -1068,6 +1101,7 @@ void DefaultCell(const Widget& wd, int& rc, int& row) {
     case K_BATTERY: rc = 2; row = 2; break;
     case K_MEMORY: rc = 2; row = 3; break;
     case K_NOTES: rc = 0; row = 3; break;
+    case K_CUSTOM: { int slot = std::max(0, _wtoi(wd.id + 6) - 1); rc = slot % 4; row = 4 + slot / 4; break; }
     }
 }
 
@@ -1183,7 +1217,7 @@ void Show(Widget& wd, bool on) {
 // Tamanho (issue #39): widget.<id>.tam = p, m ou g. O Nascer do Sol não tem o grande.
 const float LARGE = MEDIUM;
 bool TemTamanho(const Widget& wd, wchar_t t) { return !(wd.kind == K_SUN && t == L'g'); }
-wchar_t TamanhoPadrao(const Widget& wd) { return wd.kind == K_WEATHER || wd.kind == K_WORLD || wd.kind == K_DIGITAL || wd.kind == K_NOTES ? L'm' : L'p'; }
+wchar_t TamanhoPadrao(const Widget& wd) { return wd.kind == K_WEATHER || wd.kind == K_WORLD || wd.kind == K_DIGITAL || wd.kind == K_NOTES || wd.kind == K_CUSTOM ? L'm' : L'p'; }
 void AplicaTamanho(Widget& wd, wchar_t t) {
     if (!TemTamanho(wd, t)) t = TamanhoPadrao(wd);
     wd.w = t == L'p' ? SMALL : MEDIUM;
@@ -1415,8 +1449,10 @@ void widgets::SettingsChanged() {
     for (auto& wd : g_w) {
         if (!wd.wnd) continue;
         bool want = shell::Setting((std::wstring(L"widget.") + wd.id + L".on").c_str(), L"1") != L"0";
+        if (wd.kind == K_CUSTOM)
+            want = want && !shell::Setting((std::wstring(L"widget.") + wd.id + L".title").c_str(), L"").empty();
         if (want != wd.on) Show(wd, want);
-        else if (wd.kind == K_DIGITAL && wd.on) Paint(wd);
+        else if ((wd.kind == K_DIGITAL || wd.kind == K_CUSTOM) && wd.on) Paint(wd);
     }
 }
 
@@ -1445,7 +1481,11 @@ void widgets::Create(HINSTANCE hi) {
             { K_SUN, L"sol", L"Nascer do Sol", SMALL, SMALL },
             { K_BATTERY, L"bateria", L"Bateria", SMALL, SMALL },
             { K_MEMORY, L"memoria", L"Memória", SMALL, SMALL },
-            { K_NOTES, L"notas_lembretes", L"Notes & Reminders", MEDIUM, SMALL } };
+            { K_NOTES, L"notas_lembretes", L"Notes & Reminders", MEDIUM, SMALL },
+            { K_CUSTOM, L"custom1", L"Custom Widget 1", MEDIUM, SMALL },
+            { K_CUSTOM, L"custom2", L"Custom Widget 2", MEDIUM, SMALL },
+            { K_CUSTOM, L"custom3", L"Custom Widget 3", MEDIUM, SMALL },
+            { K_CUSTOM, L"custom4", L"Custom Widget 4", MEDIUM, SMALL } };
     g_w.reserve(g_w.size());
     g_dark = ui::Dark();
     LoadCache();
@@ -1472,7 +1512,10 @@ void widgets::Create(HINSTANCE hi) {
             std::wstring t = shell::Setting((std::wstring(L"widget.") + wd.id + L".tam").c_str(), L"");
             if (!t.empty()) AplicaTamanho(wd, t[0]);
         }
-        Show(wd, shell::Setting((std::wstring(L"widget.") + wd.id + L".on").c_str(), L"1") != L"0");
+        bool enabled = shell::Setting((std::wstring(L"widget.") + wd.id + L".on").c_str(), L"1") != L"0";
+        if (wd.kind == K_CUSTOM)
+            enabled = enabled && !shell::Setting((std::wstring(L"widget.") + wd.id + L".title").c_str(), L"").empty();
+        Show(wd, enabled);
     }
     SetTimer(g_timer, 1, 1000, nullptr);
     SetTimer(g_timer, 2, 15 * 60 * 1000, nullptr);
