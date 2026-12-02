@@ -20,7 +20,7 @@
 #include <utility>
 #include <shellapi.h>
 #include <comdef.h>
-#import "C:\\Program Files\\Common Files\\System\\ado\\msado15.dll" no_namespace rename("EOF", "AdoEOF")
+#import "C:\Program Files\Common Files\System\ado\msado15.dll" no_namespace rename("EOF", "AdoEOF")
 
 namespace {
 
@@ -62,7 +62,6 @@ std::mutex g_historyMx;
 std::vector<SiriTurn> g_history;
 const UINT_PTR T_LANCA_APP = 3;
 std::wstring g_launchExe;
-HWND g_contextWnd = nullptr;
 std::wstring g_contextoJanela;
 std::wstring g_contextoAplicativo;
 
@@ -309,15 +308,22 @@ bool CriarLembrete(const std::wstring& pergunta, std::wstring& resposta, bool& f
     }
     const int id = ++maiorId;
     long long vencimento = 0;
+    tm dataLembrete{};
     if (amanha || hoje) {
         const time_t agora = time(nullptr);
-        tm local{};
-        localtime_s(&local, &agora);
-        if (amanha) local.tm_mday++;
-        local.tm_hour = temHora ? hora : amanha ? 9 : local.tm_hour + 1;
-        local.tm_min = temHora ? minuto : amanha ? 0 : local.tm_min;
-        local.tm_sec = 0;
-        vencimento = (long long)mktime(&local) / 60;
+        localtime_s(&dataLembrete, &agora);
+        if (amanha) dataLembrete.tm_mday++;
+        dataLembrete.tm_hour = temHora ? hora : amanha ? 9 : dataLembrete.tm_hour + 1;
+        dataLembrete.tm_min = temHora ? minuto : amanha ? 0 : dataLembrete.tm_min;
+        dataLembrete.tm_sec = 0;
+        const time_t destino = mktime(&dataLembrete);
+        if (destino == (time_t)-1) {
+            resposta = Tr(L"I couldn't calculate that reminder time.");
+            falhou = true;
+            return true;
+        }
+        localtime_s(&dataLembrete, &destino);
+        vencimento = (long long)destino / 60;
     }
     linhas.push_back(L"R\t" + std::to_wstring(id) + L"\t" + std::to_wstring(listaId) +
         L"\t0\t" + std::to_wstring(vencimento) + L"\t" + SiriEscapa(titulo) + L"\t\t0\t0\t0");
@@ -342,7 +348,7 @@ bool CriarLembrete(const std::wstring& pergunta, std::wstring& resposta, bool& f
     resposta = std::wstring(Tr(L"Added to Reminders")) + L": " + titulo;
     if (amanha || hoje) {
         wchar_t dueText[80] = {};
-        swprintf_s(dueText, L"%ls %02d:%02d", amanha ? Tr(L"tomorrow") : Tr(L"today"), temHora ? hora : amanha ? 9 : hora, temHora ? minuto : 0);
+        swprintf_s(dueText, L"%ls %02d:%02d", amanha ? Tr(L"tomorrow") : Tr(L"today"), dataLembrete.tm_hour, dataLembrete.tm_min);
         resposta += L" (" + std::wstring(dueText) + L")";
     }
     falhou = false;
@@ -377,10 +383,13 @@ std::wstring UriArquivo(const std::wstring& uri) {
 }
 bool DentroDoPerfil(const std::wstring& path) {
     wchar_t perfil[MAX_PATH] = {};
-    if (!GetEnvironmentVariableW(L"USERPROFILE", perfil, MAX_PATH)) return true;
+    if (!GetEnvironmentVariableW(L"USERPROFILE", perfil, MAX_PATH)) return false;
     const size_t n = wcslen(perfil);
-    return path.size() >= n && !_wcsnicmp(path.c_str(), perfil, n) &&
-           (path.size() == n || path[n] == L'\\');
+    if (path.size() < n || _wcsnicmp(path.c_str(), perfil, n) ||
+        (path.size() != n && path[n] != L'\\')) return false;
+    const std::wstring lower = SiriFold(path);
+    return lower.find(L"\\appdata\\") == std::wstring::npos &&
+           lower.find(L"\\$recycle.bin\\") == std::wstring::npos;
 }
 bool ExtensaoTexto(const std::wstring& path) {
     const size_t dot = path.find_last_of(L'.');
@@ -421,9 +430,10 @@ bool BuscarArquivosIntent(const std::wstring& pergunta, std::wstring& consulta, 
     std::wstring s = SiriFold(pergunta);
     TiraEspacos(s);
     const wchar_t* prefixos[] = {
-        L"search my files for ", L"search files for ", L"find files for ",
-        L"find files named ", L"find my file ", L"find file ", L"find documents about ",
-        L"look for a file about ", L"look for file ", L"find in my files "
+        L"search my files for ", L"search files for ", L"find my files for ", L"find my files about ",
+        L"find files for ", L"find files named ", L"find my file ", L"find file ",
+        L"find documents about ", L"look for a file about ", L"look for file ",
+        L"find in my files ", L"read file ", L"read the file ", L"summarize file ", L"summarize the file "
     };
     bool achou = false;
     for (const auto* prefixo : prefixos) {
@@ -464,12 +474,8 @@ std::wstring BuscarArquivos(const std::wstring& consulta, bool lerConteudo) {
             std::wstring scope = perfil;
             for (auto& c : scope) if (c == L'\\') c = L'/';
             if (!scope.empty() && scope.back() != L'/') scope += L'/';
-            std::wstring terms;
-            for (const auto& token : std::vector<std::wstring>{}) (void)token;
-            std::wstring safeTerms;
-            for (wchar_t c : consulta) if (iswalnum(c) || c == L' ') safeTerms += c;
-            TiraEspacos(safeTerms);
-            if (safeTerms.size() > 80) safeTerms.resize(80);
+            std::wstring sql = L"SELECT TOP 12            std::wstring scopeSafe;
+            for (wchar_t c : scope) { scopeSafe += c; if (c == L'\'') scopeSafe += c; }
             std::wstring sql = L"SELECT TOP 12 System.ItemUrl FROM SystemIndex WHERE "
                 L"(System.FileName LIKE '%" + LikeSeguro(consulta) + L"%'";
             std::wstring contains;
@@ -483,7 +489,7 @@ std::wstring BuscarArquivos(const std::wstring& consulta, bool lerConteudo) {
                 pos = end + 1;
             }
             if (!contains.empty()) sql += L" OR CONTAINS(System.Search.Contents, '" + contains + L"')";
-            sql += L") AND SCOPE='file:" + scope + L"' AND System.ItemType <> 'Directory' "
+            sql += L") AND SCOPE='file:" + scopeSafe + L"' AND System.ItemType <> 'Directory' "
                    L"AND System.FileExtension <> '.lnk' AND System.FileAttributes <> 2 "
                    L"ORDER BY System.DateModified DESC";
             _ConnectionPtr con;
@@ -1222,12 +1228,29 @@ bool siri::Pronta() {
 
 // mostra o painel (a mola de abrir); já aberto, fica onde está e só muda o conteúdo
 
-void CapturaContextoJanela() {
-    HWND h = GetForegroundWindow();
-    if (!h || h == g_wnd || h == g_back) return;
+BOOL CALLBACK JanelaContextoProc(HWND h, LPARAM l) {
+    auto* encontrado = reinterpret_cast<HWND*>(l);
+    if (!IsWindowVisible(h)) return TRUE;
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
-    if (!pid || pid == GetCurrentProcessId()) return;  // ignore WacOS overlays and menus
+    if (!pid || pid == GetCurrentProcessId()) return TRUE;
+    if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    *encontrado = h;
+    return FALSE;
+}
+void CapturaContextoJanela() {
+    HWND h = GetForegroundWindow();
+    if (!h || h == g_wnd || h == g_back) h = nullptr;
+    DWORD pid = 0;
+    if (h) GetWindowThreadProcessId(h, &pid);
+    if (!h || !pid || pid == GetCurrentProcessId()) {
+        HWND anterior = nullptr;
+        EnumWindows(JanelaContextoProc, (LPARAM)&anterior);
+        h = anterior;
+        pid = 0;
+        if (h) GetWindowThreadProcessId(h, &pid);
+    }
+    if (!h || !pid || pid == GetCurrentProcessId()) return;
     wchar_t title[512] = {}, exe[MAX_PATH] = {};
     GetWindowTextW(h, title, (int)std::size(title));
     if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
@@ -1235,7 +1258,6 @@ void CapturaContextoJanela() {
         QueryFullProcessImageNameW(p, 0, exe, &n);
         CloseHandle(p);
     }
-    g_contextWnd = h;
     g_contextoJanela = title;
     const wchar_t* base = wcsrchr(exe, L'\\');
     g_contextoAplicativo = base ? base + 1 : exe;
