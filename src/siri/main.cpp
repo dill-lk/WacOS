@@ -6,6 +6,7 @@
 #include <thread>
 #include <mutex>
 #include <ctime>
+#include <iterator>
 #include <shellapi.h>
 #include <comdef.h>
 #import "C:\\Program Files\\Common Files\\System\\ado\\msado15.dll" no_namespace rename("EOF", "AdoEOF")
