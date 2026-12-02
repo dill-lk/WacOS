@@ -33,7 +33,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\versao.ps1 >nul 2>nul
 rem icones e descricoes (VERSIONINFO) de cada programa
 set "RES=bin\obj\res"
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\recursos.ps1 -Out %RES% >nul || exit /b 1
-for %%n in (WacOSShell WacOSFinder WacOSSettings WacOSActivityMonitor WacOSTerminal WacOSCalculator WacOSNotes WacOSScreenshot WacOSPreview WacOSReminders WacOSCalendar WacOSTextEdit WacOSClock WacOSWeather WacOSContacts WacOSPhotos WacOSTimeMachine WacOSMusic WacOSQuickTime WacOSForceQuit WacOSTitleBars WacOSSetup WacOSWindow WacOSWindow32 WacOSGancho WacOSGancho32) do (
+for %%n in (WacOSShell WacOSFinder WacOSSettings WacOSActivityMonitor WacOSTerminal WacOSCalculator WacOSNotes WacOSScreenshot WacOSPreview WacOSReminders WacOSCalendar WacOSTextEdit WacOSClock WacOSWeather WacOSContacts WacOSPhotos WacOSTimeMachine WacOSMusic WacOSSiri WacOSQuickTime WacOSForceQuit WacOSTitleBars WacOSSetup WacOSWindow WacOSWindow32 WacOSGancho WacOSGancho32) do (
   rc /nologo /fo %RES%\%%n.res %RES%\%%n.rc >nul || exit /b 1
 )
 
@@ -85,6 +85,7 @@ if /i "%1"=="monitor" goto monitor
 if /i "%1"=="terminal" goto terminal
 if /i "%1"=="calculadora" goto calculadora
 if /i "%1"=="notas" goto notas
+if /i "%1"=="siri" goto siri
 if /i "%1"=="captura" goto captura
 if /i "%1"=="preview" goto preview
 if /i "%1"=="apps" goto apps
@@ -153,6 +154,12 @@ cl %CFLAGS% /Fo:bin\obj\quicktime\ src\quicktime\main.cpp %RES%\WacOSQuickTime.r
 if not exist bin\obj\forcar mkdir bin\obj\forcar
 cl %CFLAGS% /Fo:bin\obj\forcar\ src\forcar\main.cpp %RES%\WacOSForceQuit.res /Fe:bin\WacOSForceQuit.exe %LFLAGS% version.lib || exit /b 1
 if /i "%1"=="apps" exit /b 0
+
+:siri
+if not exist bin\obj\siri mkdir bin\obj\siri
+cl %CFLAGS% /Fo:bin\obj\siri\ src\siri\main.cpp %RES%\WacOSSiri.res /Fe:bin\WacOSSiri.exe %LFLAGS% winhttp.lib oleaut32.lib comsuppw.lib || exit /b 1
+if /i "%1"=="siri" exit /b 0
+
 
 :shell
 rem /PDBALTPATH: o exe guarda so o nome do PDB (o caminho completo tem o nome da conta do Windows)
