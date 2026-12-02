@@ -1250,6 +1250,8 @@ BOOL CALLBACK JanelaContextoProc(HWND h, LPARAM l) {
     return FALSE;
 }
 void CapturaContextoJanela() {
+    g_contextoJanela.clear();
+    g_contextoAplicativo.clear();
     HWND h = GetForegroundWindow();
     if (!h || h == g_wnd || h == g_back) h = nullptr;
     DWORD pid = 0;
