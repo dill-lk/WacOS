@@ -6,6 +6,8 @@
 #include <thread>
 #include <mutex>
 #include <ctime>
+#include <cstring>
+#include <cwctype>
 #include <iterator>
 #include <shellapi.h>
 #include <comdef.h>
