@@ -158,10 +158,16 @@ if /i "%1"=="apps" exit /b 0
 :siri
 if not exist bin\obj\siri mkdir bin\obj\siri
 cl %CFLAGS% /Fo:bin\obj\siri\ src\siri\main.cpp %RES%\WacOSSiri.res /Fe:bin\WacOSSiri.exe %LFLAGS% winhttp.lib oleaut32.lib comsuppw.lib || exit /b 1
+set "WACOS_SIRI_BUILT=1"
 if /i "%1"=="siri" exit /b 0
 
 
 :shell
+if not defined WACOS_SIRI_BUILT (
+  if not exist bin\obj\siri mkdir bin\obj\siri
+  cl %CFLAGS% /Fo:bin\obj\siri\ src\siri\main.cpp %RES%\WacOSSiri.res /Fe:bin\WacOSSiri.exe %LFLAGS% winhttp.lib oleaut32.lib comsuppw.lib || exit /b 1
+  set "WACOS_SIRI_BUILT=1"
+)
 rem /PDBALTPATH: o exe guarda so o nome do PDB (o caminho completo tem o nome da conta do Windows)
 rem /Zi + /DEBUG: simbolos em bin\obj\WacOSShell.pdb (perfil de CPU e falhas); /OPT:REF,ICF mantem o exe enxuto
 cl %CFLAGS% /Zi /Fd:bin\obj\shell.pdb src\shell\*.cpp bin\obj\context_menu.obj %RES%\WacOSShell.res /Fe:bin\WacOSShell.exe %LFLAGS% version.lib wlanapi.lib powrprof.lib propsys.lib windowscodecs.lib d3d11.lib dxgi.lib dcomp.lib dxguid.lib /DEBUG /OPT:REF /OPT:ICF /PDB:bin\obj\WacOSShell.pdb /PDBALTPATH:%%_PDB%% || exit /b 1
