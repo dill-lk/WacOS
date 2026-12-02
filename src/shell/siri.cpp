@@ -474,8 +474,12 @@ std::wstring BuscarArquivos(const std::wstring& consulta, bool lerConteudo) {
             std::wstring scope = perfil;
             for (auto& c : scope) if (c == L'\\') c = L'/';
             if (!scope.empty() && scope.back() != L'/') scope += L'/';
-            std::wstring sql = L"SELECT TOP 12            std::wstring scopeSafe;
+            std::wstring scopeSafe;
             for (wchar_t c : scope) { scopeSafe += c; if (c == L'\'') scopeSafe += c; }
+            std::wstring safeTerms;
+            for (wchar_t c : consulta) if (iswalnum(c) || c == L' ') safeTerms += c;
+            TiraEspacos(safeTerms);
+            if (safeTerms.size() > 80) safeTerms.resize(80);
             std::wstring sql = L"SELECT TOP 12 System.ItemUrl FROM SystemIndex WHERE "
                 L"(System.FileName LIKE '%" + LikeSeguro(consulta) + L"%'";
             std::wstring contains;
