@@ -9,6 +9,7 @@
 #define EXE_TERMINAL     L"WacOSTerminal.exe"         // antes Terminal.exe
 #define EXE_CALCULATOR   L"WacOSCalculator.exe"       // antes Calculadora.exe
 #define EXE_NOTES        L"WacOSNotes.exe"            // antes Notas.exe
+#define EXE_SIRI         L"WacOSSiri.exe"             // assistente Siri independente
 #define EXE_SCREENSHOT   L"WacOSScreenshot.exe"       // Captura de Tela (Win+Shift+3/4/5)
 #define EXE_PREVIEW      L"WacOSPreview.exe"          // Pré-Visualização (imagens e PDF)
 #define EXE_REMINDERS    L"WacOSReminders.exe"        // Lembretes

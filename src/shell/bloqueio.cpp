@@ -1,4 +1,4 @@
-// Tela de bloqueio do macOS Sequoia (Win+L, menu da Apple → Bloquear Tela, tela apagada).
+// Protótipo visual de tela de bloqueio para testes; o Shell normal usa o bloqueio seguro do Windows.
 // Medidas tiradas do vídeo de referência (1920 × 1080, 1 px do vídeo ≈ 1 pt do Mac ≈ 1 DIP aqui):
 //  - papel de parede nítido (como no vídeo; `bloqueio_desfoque=1` desfoca), cobrindo todos os monitores;
 //  - data "sábado, 7 de novembro" em SF Pro Display Semibold 28 (linha de base em y = 125) e o relógio
@@ -73,26 +73,8 @@ ULONGLONG g_waitUntil;
 std::wstring g_msg;               // texto embaixo do campo (erro / espera)
 std::atomic<bool> g_helloOk{ false }, g_helloBusy{ false };
 HANDLE g_endEvent, g_lockedEvent;  // para o vigia: o Shell saiu direito / a tela está travada
-bool g_policySet;                  // fomos nós que ligamos o DisableLockWorkstation (desligar ao sair)
-
-// O Windows trata o Win+L antes de qualquer gancho de teclado. Para o Win+L chegar ao Shell, a política do
-// usuário DisableLockWorkstation fica ligada SÓ enquanto o Shell roda (com a permissão do usuário); ao sair,
-// cair ou ser encerrado (vigia), ela é apagada antes de bloquear o Windows de verdade.
-const wchar_t* POL_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
-void PolicyOff() {
-    HKEY k;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, POL_KEY, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return;
-    RegDeleteValueW(k, L"DisableLockWorkstation");
-    DWORD vals = 1, subs = 1;
-    RegQueryInfoKeyW(k, nullptr, nullptr, nullptr, &subs, nullptr, nullptr, &vals, nullptr, nullptr, nullptr, nullptr);
-    RegCloseKey(k);
-    if (!vals && !subs) RegDeleteKeyW(HKEY_CURRENT_USER, POL_KEY);  // a chave não existia antes: não deixa rastro
-}
-void LockWindows() {  // bloqueio de verdade: a política precisa estar desligada, senão o LockWorkStation falha
-    PolicyOff();
-    g_policySet = false;
-    // com a política ligada pelo administrador (o Shell não consegue apagar), o LockWorkStation falha:
-    // desconectar a sessão leva à tela de login do Windows do mesmo jeito (volta com o PIN, tudo aberto)
+bool Enabled();
+void LockWindows() {
     if (!LockWorkStation()) WTSDisconnectSession(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, FALSE);
 }
 D2D1_RECT_F g_powerRc{}, g_menuRc{};
@@ -321,12 +303,11 @@ void Glyph(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const wchar_t* g, f
     }
 }
 
-// Tahoe (vídeo do macOS 26): o relógio é de vidro: algarismos finos (Regular), translúcidos (o papel de
-// parede aparece através deles, clareado), com um fio de luz na borda de cada algarismo e uma sombra suave
-// embaixo; a data, menor, em cima. O texto vira uma "lista de comandos" (máscara) e os efeitos do D2D fazem a
-// borda (máscara menos ela mesma encolhida 2 px) e a sombra.
+// macOS 26/27: o relógio de vidro deixa o papel de parede aparecer nos algarismos, clareado, com fio de luz
+// na borda e sombra suave. O Golden Gate usa um pouco mais de brilho e contraste, como o Liquid Glass 27.
 bool TahoeLock() { return liquid::On() || shell::Setting(L"liquid_glass", L"0") == L"1"; }
-void GlassText(ID2D1DeviceContext* dc, IDWriteTextLayout* l, float cx, float base, ID2D1BitmapBrush1* vib, float a) {
+bool GoldenLock() { return liquid::Golden(); }
+void GlassText(ID2D1DeviceContext* dc, IDWriteTextLayout* l, float cx, float base, ID2D1BitmapBrush1* vib, float a, bool golden = false) {
     if (!l) return;
     ID2D1SolidColorBrush* white = nullptr;
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &white);
@@ -353,13 +334,13 @@ void GlassText(ID2D1DeviceContext* dc, IDWriteTextLayout* l, float cx, float bas
     if (shadow) {  // sombra suave embaixo (o vidro "flutua" sobre o papel de parede)
         shadow->SetInput(0, mask);
         shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, 7.f);
-        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 0.16f * a));
+        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, (golden ? 0.20f : 0.16f) * a));
         dc->DrawImage(shadow, D2D1::Point2F(0, 3));
     }
     dc->SetTransform(tr);
     // corpo: o papel de parede (desfocado e clareado) através do algarismo, mais um véu branco leve
-    if (vib) { vib->SetOpacity(0.55f * a); DrawAt(dc, l, cx, base, vib); }
-    white->SetOpacity((vib ? 0.30f : 0.62f) * a);
+    if (vib) { vib->SetOpacity((golden ? 0.64f : 0.55f) * a); DrawAt(dc, l, cx, base, vib); }
+    white->SetOpacity((vib ? (golden ? 0.34f : 0.30f) : 0.62f) * a);
     DrawAt(dc, l, cx, base, white);
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
     if (erode && ring) {  // o fio de luz: a máscara menos ela mesma encolhida
@@ -370,7 +351,7 @@ void GlassText(ID2D1DeviceContext* dc, IDWriteTextLayout* l, float cx, float bas
         ring->SetInput(0, mask);
         ring->SetInputEffect(1, erode);
         ring->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_DESTINATION_OUT);
-        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 0.72f * a), nullptr);
+        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), (golden ? 0.88f : 0.72f) * a), nullptr);
         dc->DrawImage(ring);
         dc->PopLayer();
     }
@@ -412,24 +393,37 @@ void Draw(ID2D1DeviceContext* dc, Mon& m, float W, float H, double now) {
     if (m.vib) dc->CreateBitmapBrush(m.vib, D2D1::BitmapBrushProperties1(), D2D1::BrushProperties(), &vib);
 
     // data e relógio, com a tinta do papel de parede
-    D2D1::Matrix3x2F M = D2D1::Matrix3x2F::Scale(topSc, topSc, { W / 2, 200 }) * D2D1::Matrix3x2F::Translation(0, topDy);
+    float clockScale = (float)_wtof(shell::Setting(L"bloqueio_relogio_tamanho", L"100").c_str()) / 100.f;
+    clockScale = std::clamp(clockScale, 0.8f, 1.2f);
+    D2D1::Matrix3x2F M = D2D1::Matrix3x2F::Scale(topSc * clockScale, topSc * clockScale, { W / 2, 200 }) * D2D1::Matrix3x2F::Translation(0, topDy);
     D2D1::Matrix3x2F inv = M; inv.Invert();
     dc->SetTransform(M);
     ID2D1Brush* ink = vib ? (ID2D1Brush*)vib : (ID2D1Brush*)br;
     if (vib) vib->SetTransform(inv);
-    if (TahoeLock()) {  // macOS 26: data menor e branca; relógio fino de vidro (medidas do vídeo, 1080p)
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.92f * topA));
-        if (auto* l = Lay(DateText(), L"SF Pro Display", 25, DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) { DrawAt(dc, l, W / 2, 122, br); l->Release(); }
-        if (auto* l = Lay(TimeText(), L"SF Pro Display", 124, DWRITE_FONT_WEIGHT_NORMAL, W)) { GlassText(dc, l, W / 2, 238, vib, topA); l->Release(); }
+    std::wstring clockStyle = shell::Setting(L"bloqueio_relogio", L"tema");
+    bool glassClock = clockStyle == L"vidro" || (clockStyle == L"tema" && (GoldenLock() || TahoeLock()));
+    bool goldenClock = GoldenLock() && clockStyle != L"classico";
+    bool showDate = shell::Setting(L"bloqueio_mostrar_data", L"1") != L"0";
+    if (glassClock) {
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.96f * topA));
+        if (showDate) {
+            float dateSize = goldenClock ? 24.f : 25.f;
+            if (auto* l = Lay(DateText(), L"SF Pro Display", dateSize, goldenClock ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) { DrawAt(dc, l, W / 2, 122, br); l->Release(); }
+        }
+        float timeSize = goldenClock ? 132.f : 124.f;
+        if (auto* l = Lay(TimeText(), L"SF Pro Display", timeSize, DWRITE_FONT_WEIGHT_NORMAL, W)) { GlassText(dc, l, W / 2, goldenClock ? 242.f : 238.f, vib, topA, goldenClock); l->Release(); }
     } else {
-    if (auto* l = Lay(DateText(), L"SF Pro Display", 28, DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) {
-        ink->SetOpacity(0.92f * topA); if (!vib) br->SetColor(D2D1::ColorF(1, 1, 1, 0.75f * topA));
-        DrawAt(dc, l, W / 2, 125, ink); l->Release();
-    }
-    if (auto* l = Lay(TimeText(), L"SF Pro Display", 133, DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) {
-        ink->SetOpacity(0.97f * topA); if (!vib) br->SetColor(D2D1::ColorF(1, 1, 1, 0.80f * topA));
-        DrawAt(dc, l, W / 2, 248, ink); l->Release();
-    }
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.92f * topA));
+        if (showDate) {
+            if (auto* l = Lay(DateText(), L"SF Pro Display", 28, DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) {
+                ink->SetOpacity(0.92f * topA); if (!vib) br->SetColor(D2D1::ColorF(1, 1, 1, 0.75f * topA));
+                DrawAt(dc, l, W / 2, 125, ink); l->Release();
+            }
+        }
+        if (auto* l = Lay(TimeText(), L"SF Pro Display", 133, DWRITE_FONT_WEIGHT_SEMI_BOLD, W)) {
+            ink->SetOpacity(0.97f * topA); if (!vib) br->SetColor(D2D1::ColorF(1, 1, 1, 0.80f * topA));
+            DrawAt(dc, l, W / 2, 248, ink); l->Release();
+        }
     }
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
     br->SetOpacity(1);
@@ -825,8 +819,8 @@ LRESULT CALLBACK CtlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
-// vigia: outro Shell.exe que espera este sair; se sumir sem avisar, apaga a política e, se a tela estava
-// travada, bloqueia o Windows
+// vigia: outro Shell.exe que espera este sair; se sumir sem avisar enquanto a tela de teste está travada,
+// bloqueia o Windows
 void StartWatchdog() {
     if (g_endEvent) return;
     wchar_t name[64];
@@ -835,7 +829,7 @@ void StartWatchdog() {
     swprintf_s(name, L"ShellBloqueioAtivo-%lu", GetCurrentProcessId());
     g_lockedEvent = CreateEventW(nullptr, TRUE, FALSE, name);
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    wchar_t cmd[MAX_PATH + 64]; swprintf_s(cmd, L"\"%ls\" --vigia %lu %d", exe, GetCurrentProcessId(), g_policySet ? 1 : 0);
+    wchar_t cmd[MAX_PATH + 64]; swprintf_s(cmd, L"\"%ls\" --vigia %lu", exe, GetCurrentProcessId());
     STARTUPINFOW si{ sizeof(si) }; PROCESS_INFORMATION pi{};
     if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
@@ -893,21 +887,12 @@ void bloqueio::Create(HINSTANCE hi) {
             g_helloOk = UserConsentVerifier::CheckAvailabilityAsync().get() == UserConsentVerifierAvailability::Available;
         } catch (...) {}
     }).detach();
-    if (!g_preview && Enabled() && shell::Setting(L"tecla_windows_launchpad", L"1") == L"1" && shell::Setting(L"bloqueio_winl", L"1") != L"0") {
-        DWORD cur = 0, cb = sizeof(cur);
-        bool already = RegGetValueW(HKEY_CURRENT_USER, POL_KEY, L"DisableLockWorkstation", RRF_RT_REG_DWORD, nullptr, &cur, &cb) == ERROR_SUCCESS && cur == 1;
-        DWORD one = 1;
-        if (!already && RegSetKeyValueW(HKEY_CURRENT_USER, POL_KEY, L"DisableLockWorkstation", REG_DWORD, &one, sizeof(one)) == ERROR_SUCCESS) g_policySet = true;
-        Log(L"bloqueio: Win+L para o Shell (DisableLockWorkstation %ls)", g_policySet ? L"ligada enquanto o Shell roda" : already ? L"já estava ligada" : L"ERRO ao ligar");
-    }
     if (!g_preview) StartWatchdog();
-    Log(L"bloqueio: pronto (%ls)", Enabled() ? L"ligado" : L"desligado: Win+L vai para o Windows");
+    Log(L"bloqueio: pronto (%ls)", Enabled() ? L"ligado" : L"desligado");
 }
 
 void bloqueio::Lock() {
-    // A tela de bloqueio do WacOS saiu (21/11/2026, a pedido do usuário): o menu da maçã > Bloquear Tela, a Central,
-    // os cantos ativos e o Win+L usam o bloqueio do Windows. O Shell não cria mais a tela (main.cpp).
-    if (!g_hi || !Enabled()) { LockWindows(); return; }
+    if (!g_hi || (!g_preview && !Enabled())) { LockWindows(); return; }
     if (g_phase == LOCKED || g_phase == LOCKING) return;
     if (g_phase == UNLOCKING) Finish();
     LoadUser();
@@ -944,20 +929,16 @@ void bloqueio::Lock() {
 
 void bloqueio::Fallback() {
     if (Active()) { Log(L"bloqueio: o Shell saiu com a tela travada: bloqueando o Windows"); LockWindows(); }
-    else if (g_policySet) { PolicyOff(); g_policySet = false; }
 }
 
-void bloqueio::Stop() {  // Shell saindo: o Win+L volta para o Windows e o vigia é dispensado
-    if (g_policySet) { PolicyOff(); g_policySet = false; Log(L"bloqueio: DisableLockWorkstation apagada"); }
+void bloqueio::Stop() {
     if (g_endEvent) SetEvent(g_endEvent);
 }
 
 bool bloqueio::Watchdog(const wchar_t* cmdLine) {
     const wchar_t* a = wcsstr(cmdLine, L"--vigia ");
     if (!a) return false;
-    wchar_t* end = nullptr;
-    DWORD pid = wcstoul(a + 8, &end, 10);
-    bool pol = end && wcstoul(end, nullptr, 10) == 1;
+    DWORD pid = wcstoul(a + 8, nullptr, 10);
     HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
     wchar_t name[64]; swprintf_s(name, L"ShellBloqueioFim-%lu", pid);
     HANDLE ev = OpenEventW(SYNCHRONIZE, FALSE, name);
@@ -966,11 +947,10 @@ bool bloqueio::Watchdog(const wchar_t* cmdLine) {
     if (proc && ev) {
         HANDLE hs[2] = { ev, proc };
         if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) == WAIT_OBJECT_0 + 1 && WaitForSingleObject(ev, 0) != WAIT_OBJECT_0) {
-            // o Shell sumiu sem avisar: o Win+L volta para o Windows; se a tela estava travada, bloqueia de verdade
-            if (pol) PolicyOff();
+            // o Shell sumiu sem avisar: se a tela estava travada, bloqueia o Windows de verdade
             if (locked && WaitForSingleObject(locked, 0) == WAIT_OBJECT_0) LockWindows();
         }
-    } else if (pol) PolicyOff();
+    }
     if (proc) CloseHandle(proc);
     if (ev) CloseHandle(ev);
     if (locked) CloseHandle(locked);

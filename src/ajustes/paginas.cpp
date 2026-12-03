@@ -1791,7 +1791,7 @@ Page CentralControle() {
     // issue #40: como no Mac, a barra some e as janelas usam o topo da tela; aparece com o ponteiro no topo
     Row ocultar = Toggle(L"Ocultar e mostrar a barra de menus automaticamente", [] { return Setting(L"barra_ocultar", L"0") == L"1"; },
                          [](bool v) { SetSetting(L"barra_ocultar", v ? L"1" : L"0"); },
-                         L"As janelas usam a tela inteira. Leve o ponteiro até o topo da tela para a barra aparecer.");
+                         L"As janelas usam a tela inteira. Leve o ponteiro até o topo para mostrar a barra sobre o papel de parede.");
     ocultar.icon = 0xE8A7; ocultar.iconColor = C_GRAY;
     // issue #179: tira a barra de menus de vez (para usar outra, como a YASB); volta desligando aqui
     Row desligar = Toggle(L"Desligar a barra de menus", [] { return Setting(L"barra_desligada", L"0") == L"1"; },
@@ -1907,8 +1907,16 @@ Page PersonalizarDock() {
     Row lpIcones = Popup(L"Tamanho dos ícones do Launchpad", { L"Grande", L"Médio", L"Pequeno" },
                          [] { double v = _wtof(Setting(L"launchpad_icones", L"1").c_str()); return v < 0.78 ? 2 : v < 0.93 ? 1 : 0; },
                          [](int i) { SetSetting(L"launchpad_icones", i == 2 ? L"0.7" : i == 1 ? L"0.85" : L"1"); });
+    Row lpSize = Slider(L"Tamanho do Launchpad", 70, 130, [] { return NumSetting(L"launchpad_escala", 100); }, SetNum(L"launchpad_escala"), L"Menor", L"Maior");
+    lpSize.hasDef = true; lpSize.def = 100;
+    Row lpX = Slider(L"Posição horizontal", -30, 30, [] { return NumSetting(L"launchpad_pos_x", 0); }, SetNum(L"launchpad_pos_x"), L"Esquerda", L"Direita");
+    lpX.hasDef = true; lpX.def = 0;
+    Row lpY = Slider(L"Posição vertical", -30, 30, [] { return NumSetting(L"launchpad_pos_y", 0); }, SetNum(L"launchpad_pos_y"), L"Acima", L"Abaixo");
+    lpY.hasDef = true; lpY.def = 0;
+    p.groups.push_back(G({ lpSize, lpX, lpY, lpIcones }, L"Launchpad",
+                         L"No macOS Tahoe e Golden Gate, o Launchpad abre como o modo Aplicativos do Spotlight; ajuste esse painel em Spotlight."));
     p.groups.push_back(G({ Flag(L"Mostrar o Finder", L"dock_finder", L"1", L"Desligado, o Finder só aparece no Dock com uma janela aberta."),
-                           Flag(L"Mostrar o Launchpad", L"dock_launchpad", L"1"), lpIcones, Flag(L"Mostrar a divisória", L"dock_separador", L"1"),
+                           Flag(L"Mostrar o Launchpad", L"dock_launchpad", L"1"), Flag(L"Mostrar a divisória", L"dock_separador", L"1"),
                            Flag(L"Separar os apps abertos que não estão no Dock", L"dock_separar_abertos", L"1"),
                            Flag(L"Pôr os ícones fora do formato num quadrado cinza (Tahoe e Golden Gate)", L"dock_icones_cinza", L"1"),
                            Flag(L"Mostrar o nome ao passar o ponteiro", L"dock_rotulos", L"1"), ind,
@@ -1923,6 +1931,8 @@ Page PersonalizarDock() {
                            }, L"Ponha um PNG com o nome do .exe (chrome.png, discord.png) ou do app (Google Chrome.png) nesta pasta para trocar o ícone dele no Dock. Imagens de 512 × 512 com a margem do Mac ficam melhores.") }, L"Ícones"));
     p.groups.push_back(Plain(Buttons({ { L"Restaurar o Padrão", [] {
         for (auto k : { L"dock_espaco", L"dock_margem", L"dock_folga", L"dock_raio", L"dock_opacidade" }) SetSetting(k, L"");
+        for (auto k : { L"launchpad_escala", L"launchpad_pos_x", L"launchpad_pos_y" }) SetSetting(k, L"");
+        SetSetting(L"launchpad_icones", L"");
         SetSetting(L"dock_cor", L"auto"); SetSetting(L"dock_indicador", L"ponto");
         for (auto k : { L"dock_launchpad", L"dock_separador", L"dock_separar_abertos", L"dock_rotulos" }) SetSetting(k, L"1");
         Rebuild();
@@ -1942,16 +1952,122 @@ Page PersonalizarMesa() {
                            Toggle(L"Alinhar à grade", [] { return Setting(L"mesa_grade", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_grade", on ? L"1" : L"0"); }),
                            Toggle(L"Usar Pilhas", [] { return Setting(L"mesa_pilhas", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_pilhas", on ? L"1" : L"0"); },
                                   L"Agrupa os arquivos da mesa por tipo.") }, L"Ícones da Mesa"));
-    p.groups.push_back(G({ Flag(L"Tempo", L"widget.tempo.on", L"1"), Flag(L"Relógio", L"widget.relogio.on", L"1"), Flag(L"Calendário", L"widget.calendario.on", L"1"),
-                           Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1") }, L"Widgets na Mesa"));
+    p.groups.push_back(G({ Flag(L"Tempo", L"widget.tempo.on", L"1"), Flag(L"Relógio", L"widget.relogio.on", L"1"),
+                           Flag(L"Relógio Digital", L"widget.relogio_digital.on", L"1"), Flag(L"Calendário", L"widget.calendario.on", L"1"),
+                           Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1"),
+                           Flag(L"Bateria", L"widget.bateria.on", L"0"), Flag(L"Memória", L"widget.memoria.on", L"0") }, L"Widgets na Mesa"));
+    const std::vector<std::wstring> clockFonts = {
+        L"SF Pro Display", L"SF Pro Rounded", L"Avenir Next", L"Segoe UI Variable", L"Segoe UI",
+        L"Aptos", L"Bahnschrift", L"Candara", L"Cambria", L"Georgia", L"Constantia",
+        L"Palatino Linotype", L"Century Gothic", L"Trebuchet MS", L"Consolas"
+    };
+    p.groups.push_back(G({
+        Popup(L"Fonte do Relógio Digital", clockFonts,
+              [clockFonts] {
+                  std::wstring f = Setting(L"widget.relogio_digital.fonte", L"sf-display");
+                  if (f == L"sf-display") return 0;
+                  if (f == L"sf-rounded") return 1;
+                  auto it = std::find(clockFonts.begin(), clockFonts.end(), f);
+                  return it == clockFonts.end() ? 0 : (int)(it - clockFonts.begin());
+              },
+              [clockFonts](int i) {
+                  SetSetting(L"widget.relogio_digital.fonte", clockFonts[std::clamp(i, 0, (int)clockFonts.size() - 1)]);
+              }),
+        Toggle(L"Mostrar segundos", [] { return Setting(L"widget.relogio_digital.segundos", L"0") == L"1"; },
+               [](bool on) { SetSetting(L"widget.relogio_digital.segundos", on ? L"1" : L"0"); }),
+        Toggle(L"Mostrar data", [] { return Setting(L"widget.relogio_digital.data", L"1") == L"1"; },
+               [](bool on) { SetSetting(L"widget.relogio_digital.data", on ? L"1" : L"0"); }),
+        Popup(L"Peso dos números", { L"Fino", L"Regular", L"Semibold", L"Negrito" },
+              [] { return std::clamp(_wtoi(Setting(L"widget.relogio_digital.peso", L"1").c_str()), 0, 3); },
+              [](int i) { SetSetting(L"widget.relogio_digital.peso", std::to_wstring(std::clamp(i, 0, 3))); }),
+        Popup(L"Tom do vidro", { L"Prata", L"Gelo azulado", L"Champagne", L"Verde água" },
+              [] { return std::clamp(_wtoi(Setting(L"widget.relogio_digital.tom", L"0").c_str()), 0, 3); },
+              [](int i) { SetSetting(L"widget.relogio_digital.tom", std::to_wstring(std::clamp(i, 0, 3))); }),
+        Slider(L"Tamanho do horário", 36, 108, [] { return NumSetting(L"widget.relogio_digital.tamanho", 64); },
+               SetNum(L"widget.relogio_digital.tamanho"), L"Compacto", L"Grande"),
+        Slider(L"Profundidade do vidro", 0, 100, [] { return NumSetting(L"widget.relogio_digital.profundidade", 62); },
+               SetNum(L"widget.relogio_digital.profundidade"), L"Suave", L"Profundo"),
+        Slider(L"Brilho especular", 0, 100, [] { return NumSetting(L"widget.relogio_digital.brilho", 72); },
+               SetNum(L"widget.relogio_digital.brilho"), L"Discreto", L"Intenso"),
+        Slider(L"Opacidade do texto", 15, 100, [] { return NumSetting(L"widget.relogio_digital.opacidade", 88); },
+               SetNum(L"widget.relogio_digital.opacidade"), L"Translúcido", L"Visível"),
+        Note(L"Widget sem painel de fundo: personaliza fonte, peso, tamanho, tom, profundidade, brilho e opacidade. O desenho usa Direct2D em camadas; refração real do papel de parede dentro dos glifos ainda não está implementada.")
+    }, L"Relógio Digital"));
     p.groups.push_back(Plain(Buttons({ { L"Restaurar o Padrão", [] {
         for (auto k : { L"mesa_icone_tamanho", L"mesa_espaco", L"mesa_texto" }) SetSetting(k, L"");
+        for (auto k : { L"widget.relogio_digital.fonte", L"widget.relogio_digital.segundos", L"widget.relogio_digital.data",
+                        L"widget.relogio_digital.peso", L"widget.relogio_digital.tom", L"widget.relogio_digital.tamanho",
+                        L"widget.relogio_digital.profundidade", L"widget.relogio_digital.brilho", L"widget.relogio_digital.opacidade" }) SetSetting(k, L"");
         Rebuild();
     } } })));
     return p;
 }
 
 // ================= Mesa e Dock
+// ================= Widgets: biblioteca e editor de widgets Liquid Glass
+static void EditarWidgetPersonalizado(int slot) {
+    const std::wstring base = L"widget.custom" + std::to_wstring(slot) + L".";
+    const std::wstring atual = Setting((base + L"title").c_str(), L"");
+    AskText(L"Nome do Widget", L"Escolha um título curto para o seu widget.", L"Continuar", false,
+        [base](const std::wstring& titulo) {
+            if (titulo.empty() || titulo.size() > 40) {
+                MessageBoxW(Window(), L"Use um título entre 1 e 40 caracteres.", L"Widget", MB_OK | MB_ICONINFORMATION);
+                return;
+            }
+            AskText(L"Conteúdo do Widget", L"Escreva o texto. Você pode usar {time} e {date} para mostrar a hora e a data atuais.", L"Salvar Widget", false,
+                [base, titulo](const std::wstring& corpo) {
+                    if (corpo.size() > 180) {
+                        MessageBoxW(Window(), L"O conteúdo pode ter no máximo 180 caracteres.", L"Widget", MB_OK | MB_ICONINFORMATION);
+                        return;
+                    }
+                    SetSetting((base + L"title").c_str(), titulo);
+                    SetSetting((base + L"body").c_str(), corpo);
+                    SetSetting((base + L"on").c_str(), L"1");
+                    Rebuild();
+                }, Setting((base + L"body").c_str(), L""));
+        }, atual);
+}
+static void RemoverWidgetPersonalizado(int slot) {
+    const std::wstring base = L"widget.custom" + std::to_wstring(slot) + L".";
+    SetSetting((base + L"title").c_str(), L"");
+    SetSetting((base + L"body").c_str(), L"");
+    SetSetting((base + L"on").c_str(), L"0");
+    Rebuild();
+}
+Page Widgets() {
+    Page p;
+    p.groups.push_back(G({ Note(L"Gerencie os widgets da Mesa e crie cartões próprios. Seus widgets usam o material Liquid Glass do WacOS e ficam salvos no seu perfil.") }, L"Widgets"));
+    p.groups.push_back(G({
+        Flag(L"Tempo", L"widget.tempo.on", L"1"), Flag(L"Relógio", L"widget.relogio.on", L"1"),
+        Flag(L"Relógio Digital", L"widget.relogio_digital.on", L"1"), Flag(L"Calendário", L"widget.calendario.on", L"1"),
+        Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1"),
+        Flag(L"Bateria", L"widget.bateria.on", L"0"), Flag(L"Memória", L"widget.memoria.on", L"0"),
+        Flag(L"Notas e Lembretes", L"widget.notas_lembretes.on", L"1")
+    }, L"Widgets do WacOS"));
+    for (int i = 1; i <= 4; ++i) {
+        std::wstring base = L"widget.custom" + std::to_wstring(i) + L".";
+        std::wstring title = Setting((base + L"title").c_str(), L"");
+        std::wstring label = title.empty() ? L"Widget Personalizado " + std::to_wstring(i) : title;
+        p.groups.push_back(G({
+            Value(L"Prévia", [base] {
+                std::wstring t = Setting((base + L"title").c_str(), L"");
+                std::wstring b = Setting((base + L"body").c_str(), L"");
+                return t.empty() ? L"Não configurado" : (b.empty() ? L"Widget Liquid Glass" : b);
+            }),
+            Flag(L"Mostrar na Mesa", (base + L"on").c_str(), L"1"),
+            Button(L"Editar conteúdo", L"Editar…", [i] { EditarWidgetPersonalizado(i); }),
+            Button(L"Remover widget", L"Remover", [i] {
+                const std::wstring b = L"widget.custom" + std::to_wstring(i) + L".";
+                if (Setting((b + L"title").c_str(), L"").empty()) return;
+                if (MessageBoxW(Window(), L"Remover este widget da Mesa?", L"Widgets", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+                    RemoverWidgetPersonalizado(i);
+            })
+        }, label));
+    }
+    p.groups.push_back(G({ Note(L"Widgets personalizados são cartões de texto seguros: não executam scripts nem comandos. Tokens disponíveis: {time} e {date}.") }, L"Seu próprio widget"));
+    return p;
+}
+
 Page MesaDock() {
     Page p;
     auto num = [](const wchar_t* k, const wchar_t* d) { return (float)_wtof(Setting(k, d).c_str()); };
@@ -2181,6 +2297,18 @@ Page Protetor() {
 // ================= Spotlight
 Page Spotlight() {
     Page p;
+    static const wchar_t* estilos[] = { L"tema", L"sequoia", L"tahoe", L"golden" };
+    Row estilo = Popup(L"Estilo do Spotlight", { L"Seguir o Tema", L"macOS Sequoia", L"macOS Tahoe", L"macOS Golden Gate" },
+                       [] { std::wstring v = Setting(L"spotlight_estilo", L"tema"); for (int i = 0; i < 4; i++) if (v == estilos[i]) return i; return 0; },
+                       [](int i) { SetSetting(L"spotlight_estilo", estilos[std::clamp(i, 0, 3)]); });
+    Row size = Slider(L"Tamanho do Spotlight", 70, 130, [] { return NumSetting(L"spotlight_escala", 100); }, SetNum(L"spotlight_escala"), L"Menor", L"Maior");
+    size.hasDef = true; size.def = 100;
+    Row posX = Slider(L"Posição horizontal", -30, 30, [] { return NumSetting(L"spotlight_pos_x", 0); }, SetNum(L"spotlight_pos_x"), L"Esquerda", L"Direita");
+    posX.hasDef = true; posX.def = 0;
+    Row posY = Slider(L"Posição vertical", -30, 30, [] { return NumSetting(L"spotlight_pos_y", 0); }, SetNum(L"spotlight_pos_y"), L"Acima", L"Abaixo");
+    posY.hasDef = true; posY.def = 0;
+    p.groups.push_back(G({ estilo }, L"Aparência"));
+    p.groups.push_back(G({ size, posX, posY }, L"Tamanho e Posição"));
     // issue #50: o atalho que abre o Spotlight (o Shell lê atalho_spotlight; Win+Espaço é o do Mac, Cmd+Espaço)
     Row atalho = Popup(L"Atalho do Spotlight", { L"Win+Espaço", L"Alt+Espaço", L"Ctrl+Espaço" },
                        [] { std::wstring v = Setting(L"atalho_spotlight", L"win"); return v == L"alt" ? 1 : v == L"ctrl" ? 2 : 0; },
@@ -2207,6 +2335,26 @@ void AddPhoto() {
         if (SUCCEEDED(d->GetResult(&it))) {
             PWSTR path = nullptr;
             if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) { sys::SetWallpaper(path); CoTaskMemFree(path); }
+            it->Release();
+        }
+    }
+    d->Release();
+    Rebuild();
+}
+
+void ChooseVideoWallpaper() {
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
+    COMDLG_FILTERSPEC spec[] = { { Tr(L"Vídeos"), L"*.mp4;*.m4v;*.mov;*.wmv" } };
+    d->SetFileTypes(1, spec);
+    if (SUCCEEDED(d->Show(Window()))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(d->GetResult(&it))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                SetSetting(L"wallpaper_video", path);
+                CoTaskMemFree(path);
+            }
             it->Release();
         }
     }
@@ -2267,6 +2415,14 @@ Page Fundo() {
         else if (in(b2)) AddPhoto();
     };
     p.groups.push_back(Plain(head));
+    std::wstring video = Setting(L"wallpaper_video", L"");
+    p.groups.push_back(G({
+        Value(L"Vídeo selecionado", [video] { return video.empty() ? Tr(L"Nenhum") : PathFindFileNameW(video.c_str()); }),
+        Button(L"Usar Vídeo como Papel de Parede", L"Escolher Vídeo…", ChooseVideoWallpaper,
+               L"O vídeo será reproduzido diretamente pelo WacOS, atrás dos ícones da Mesa."),
+        Button(L"Desativar Papel de Parede em Vídeo", L"Desativar", [] { SetSetting(L"wallpaper_video", L""); Rebuild(); }),
+        Note(L"Vídeos locais são reproduzidos pelo WacOS; apps como Lively continuam disponíveis quando nenhum vídeo está selecionado.")
+    }, L"Papéis de Parede Animados"));
     // seções como no Ajustes do macOS 26: Papéis de Parede Dinâmicos (um por versão do sistema, do mais novo
     // ao mais antigo; "Mostrar Todas" abre todos), Suas Fotos (com "Adicionar Foto…" primeiro), os Aerials por
     // categoria (Paisagem, Cidades, Debaixo d'Água, Terra) e Mac. Os do sistema ficam em
@@ -2503,7 +2659,11 @@ Page TempoUso() {
 // ================= Tela Bloqueada
 Page TelaBloqueada() {
     Page p;
-    // a imagem de fundo da tela de bloqueio do WacOS saiu junto com ela (21/11/2026); fica o que é do Windows
+    p.groups.push_back(G({
+        Note(L"O WacOS não substitui a tela segura de entrada do Windows. Para evitar duas telas de bloqueio, o Shell usa apenas o bloqueio do Windows para Win+L e Bloquear Tela."),
+        Uri(L"Opções de Início de Sessão do Windows", L"ms-settings:signinoptions", 0xE928, C_BLUE)
+    }, L"Tela de Bloqueio"));
+    // Opções de energia e do protetor de tela do Windows.
     p.groups.push_back(G({
         Popup(L"Desligar a tela quando inativo", MinuteLabels(L"Após "), [] { return MinuteIndex(sys::DisplayOffMinutes()); }, [](int i) { sys::SetDisplayOffMinutes(MINUTES[i]); }),
         Toggle(L"Exigir senha ao sair do protetor de tela",
@@ -2807,6 +2967,7 @@ std::vector<SideItem>& SidebarItems() {
         { L"Central de Controle", 0xE9E9, C_GRAY, CentralControle, 1, L"barra de menus relógio ícones microfone câmera", L"central" },
         { L"Ilha Dinâmica", 0xE7F4, 0x1C1C1E, IlhaDinamica, 1, L"notch ilha dinâmica música timer copiado estante", L"ilha" },
         { L"Mesa e Dock", 0xE7F4, 0x1C1C1E, MesaDock, 1, L"dock tamanho ampliação ocultar janelas", L"dock" },
+        { L"Widgets", 0xE74C, C_CYAN, Widgets, 1, L"widgets mesa cartões liquid glass personalizados criar editar", L"widgets" },
         { L"Telas", 0xE706, C_BLUE, Telas, 1, L"monitor brilho resolução escala night shift", L"telas" },
         { L"Protetor de Tela", 0xE8B9, C_CYAN, Protetor, 1, L"proteção de tela", L"protetor" },
         { L"Spotlight", 0xE721, C_GRAY, Spotlight, 1, L"pesquisa busca índice", L"spotlight" },
@@ -2839,7 +3000,7 @@ std::wstring SymbolFor(const std::wstring& label) {
         { L"Geral", L"gearshape.fill" }, { L"Experimental", L"sparkles" }, { L"Acessibilidade", L"accessibility" }, { L"Aparência", L"circle.lefthalf.filled" },
         { L"Apple Intelligence e Siri", L"apple.intelligence" }, { L"Siri", L"apple.intelligence" }, { L"Assistente e Fala", L"apple.intelligence" }, { L"Central de Controle", L"switch.2" },
         { L"Ilha Dinâmica", L"menubar.dock.rectangle" }, { L"Mostrar o uso do microfone e da câmera", L"microphone.fill" },
-        { L"Mesa e Dock", L"dock.rectangle" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
+        { L"Mesa e Dock", L"dock.rectangle" }, { L"Widgets", L"rectangle.3.group" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
         { L"Spotlight", L"magnifyingglass" }, { L"Imagem de Fundo", L"camera.macro" }, { L"Notificações", L"bell.badge.fill" },
         { L"Som", L"speaker.wave.3.fill" }, { L"Foco", L"moon.fill" }, { L"Tempo de Uso", L"hourglass" }, { L"Tela Bloqueada", L"lock.fill" },
         { L"Privacidade e Segurança", L"hand.raised.fill" }, { L"Touch ID e Senha", L"touchid" }, { L"Windows Hello e Senha", L"touchid" },
