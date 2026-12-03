@@ -19,3 +19,14 @@ jobs:
         run: |
           call build.cmd || exit /b 1
           call build.cmd janelas || exit /b 1
+
+      - name: Upload build files
+        uses: actions/upload-artifact@v4
+        with:
+          name: WacOS-Windows-${{ github.sha }}
+          path: |
+            bin/*.exe
+            bin/*.dll
+            bin/ferramentas/*.exe
+          if-no-files-found: error
+          retention-days: 14
