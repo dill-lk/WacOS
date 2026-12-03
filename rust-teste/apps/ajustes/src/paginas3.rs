@@ -304,6 +304,21 @@ pub fn mesa_dock() -> Page {
         corner("Canto inferior direito", "canto_id", "nada"), // issue #439
         note("Leve o ponteiro até um canto da tela para fazer a ação. Não funciona arrastando nem com um app em tela cheia."),
     ], "Cantos Ativos", ""));
+    // Inicializador (Launchpad): tamanho e posição da grade de ícones
+    let lp_esc = def(slider("Tamanho", 70.0, 130.0, move || num_setting("launchpad_escala", 100.0), set_num("launchpad_escala"), "70%", "130%"), 100.0);
+    let lp_px = slider("Posição horizontal", -30.0, 30.0, move || num_setting("launchpad_pos_x", 0.0), set_num("launchpad_pos_x"), "-30", "30");
+    let lp_py = slider("Posição vertical", -30.0, 30.0, move || num_setting("launchpad_pos_y", 0.0), set_num("launchpad_pos_y"), "-30", "30");
+    p.groups.push(g(vec![lp_esc, lp_px, lp_py], "Inicializador (Launchpad)", "O tamanho é um percentual dos ícones padrão; a posição desloca o painel do local calculado."));
+    // Relógio Digital (novo widget): fontes, segundos, data, peso e tamanho
+    let dc_seg = toggle("Segundos", || setting("widget.relogio_digital.segundos", "1") == "1", |v| set_setting("widget.relogio_digital.segundos", if v { "1" } else { "0" }), "");
+    let dc_data = toggle("Data", || setting("widget.relogio_digital.data", "1") == "1", |v| set_setting("widget.relogio_digital.data", if v { "1" } else { "0" }), "");
+    let dc_peso = popup("Peso", &["Leve", "Normal", "Negrito"], || match setting("widget.relogio_digital.peso", "normal").as_str() {
+        "leve" => 0,
+        "negrito" => 2,
+        _ => 1,
+    }, |i| set_setting("widget.relogio_digital.peso", match i { 0 => "leve", 2 => "negrito", _ => "normal" }));
+    let dc_tam = def(slider("Tamanho", 16.0, 96.0, move || num_setting("widget.relogio_digital.tamanho", 40.0), set_num("widget.relogio_digital.tamanho"), "16 pt", "96 pt"), 40.0);
+    p.groups.push(g(vec![dc_seg, dc_data, dc_peso, dc_tam], "Relógio Digital", "O widget Relógio Digital mostra a hora na área de trabalho."));
     p
 }
 
@@ -495,6 +510,22 @@ pub fn spotlight() -> Page {
         _ => "win",
     }));
     p.groups.push(g(vec![atalho], "Teclado", "Com Alt+Espaço ou Ctrl+Espaço, o Win+Espaço volta a trocar o idioma do teclado no Windows."));
+    // estilo do Spotlight: tema (segue o global), Sequoia, Tahoe ou Golden Gate
+    let estilo = popup("Estilo do Spotlight", &["Tema", "Sequoia", "Tahoe", "Golden Gate"], || match setting("spotlight_estilo", "tema").as_str() {
+        "sequoia" => 1,
+        "tahoe" => 2,
+        "golden" => 3,
+        _ => 0,
+    }, |i| set_setting("spotlight_estilo", match i {
+        1 => "sequoia",
+        2 => "tahoe",
+        3 => "golden",
+        _ => "tema",
+    }));
+    let escala = def(slider("Tamanho", 70.0, 130.0, move || num_setting("spotlight_escala", 100.0), set_num("spotlight_escala"), "70%", "130%"), 100.0);
+    let posx = slider("Posição horizontal", -30.0, 30.0, move || num_setting("spotlight_pos_x", 0.0), set_num("spotlight_pos_x"), "-30", "30");
+    let posy = slider("Posição vertical", -30.0, 30.0, move || num_setting("spotlight_pos_y", 0.0), set_num("spotlight_pos_y"), "-30", "30");
+    p.groups.push(g(vec![estilo, escala, posx, posy], "Aparência", "O tamanho é um percentual do painel padrão; a posição desloca o painel do local calculado."));
     p.groups.push(g(vec![uri("Permissões de Pesquisa", "ms-settings:search-permissions", 0xE721, C_GRAY), uri("Pesquisa no Windows (Indexação)", "ms-settings:cortana-windowssearch", 0xE8B7, C_BLUE)], "Resultados da Pesquisa", "O Spotlight usa o índice de pesquisa do Windows para achar arquivos."));
     p
 }
@@ -747,6 +778,27 @@ pub fn fundo() -> Page {
         });
         p.groups.push(Group { rows: vec![grid], boxed: false, ..Default::default() });
     }
+    // Papel de parede em vídeo (Media Foundation): escolhe um ficheiro de vídeo que substitui a imagem estática na mesa.
+    let video = link("Escolher Vídeo…", || {
+        unsafe {
+            if let Ok(d) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_ALL) {
+                let (n, f) = (wz(&tr("Vídeos")), wz("*.mp4;*.mov;*.mkv;*.avi;*.wmv"));
+                let spec = [COMDLG_FILTERSPEC { pszName: pc(&n), pszSpec: pc(&f) }];
+                let _ = d.SetFileTypes(&spec);
+                if d.Show(window()).is_ok() {
+                    if let Ok(it) = d.GetResult() {
+                        if let Ok(p) = it.GetDisplayName(SIGDN_FILESYSPATH) {
+                            set_setting("wallpaper_video", &from_w(p.as_wide()));
+                            CoTaskMemFree(Some(p.0 as *const c_void));
+                            rebuild();
+                        }
+                    }
+                }
+            }
+        }
+    }, 0xED1D, C_TEAL);
+    let limpar = button("Limpar", "Limpar", || { set_setting("wallpaper_video", ""); rebuild(); }, "Remove o vídeo e volta para a imagem estática");
+    p.groups.push(g(vec![video, limpar], "Vídeo de Fundo (Live Wallpaper)", "Um ficheiro de vídeo reproduzido em ciclo como papel de parede animado (Media Foundation). Deixe vazio para usar a imagem estática."));
     p
 }
 
@@ -847,6 +899,15 @@ pub fn tela_bloqueada() -> Page {
         popup_v("Desligar a tela quando inativo", minute_labels("Após "), || minute_index(sys::display_off_minutes()), |i| sys::set_display_off_minutes(MINUTES[i as usize])),
         toggle("Exigir senha ao sair do protetor de tela", || reg_sz("Control Panel\\Desktop", "ScreenSaverIsSecure").starts_with('1'), |on| reg_set_sz("Control Panel\\Desktop", "ScreenSaverIsSecure", if on { "1" } else { "0" }), ""),
     ]));
+    // relógio da tela de bloqueio (novo): estilo, tamanho e mostrar data
+    let rel_estilo = popup("Estilo do Relógio", &["Tema", "Vidro", "Clássico"], || match setting("bloqueio_relogio", "tema").as_str() {
+        "vidro" => 1,
+        "classico" => 2,
+        _ => 0,
+    }, |i| set_setting("bloqueio_relogio", match i { 1 => "vidro", 2 => "classico", _ => "tema" }));
+    let rel_tam = def(slider("Tamanho", 80.0, 120.0, move || num_setting("bloqueio_relogio_tamanho", 100.0), set_num("bloqueio_relogio_tamanho"), "80%", "120%"), 100.0);
+    let rel_data = toggle("Mostrar Data", || setting("bloqueio_mostrar_data", "1") != "0", |v| set_setting("bloqueio_mostrar_data", if v { "1" } else { "0" }), "");
+    p.groups.push(g(vec![rel_estilo, rel_tam, rel_data], "Relógio da Tela Bloqueada", "O relógio da tela de bloqueio do WacOS (estilo vidro segue o papel de parede)."));
     p
 }
 pub fn privacidade() -> Page {

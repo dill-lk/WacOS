@@ -1,7 +1,6 @@
 //! "Sempre Abrir Com" (issue #478): o app escolhido para uma extensão no Finder fica guardado pelo próprio WacOS
 //! (%APPDATA%\Shell\abrir-com.txt, uma linha por extensão: ".mp4<TAB>nome do app no Windows") e vale em todo duplo
 //! clique no Finder, sem depender do "Sempre" do Windows (que não ficava valendo para quem relatou).
-use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::UI::Shell::*;

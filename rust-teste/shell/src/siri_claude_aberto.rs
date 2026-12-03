@@ -177,7 +177,7 @@ fn claude_pergunta(cmd: &str, texto: &str, cancel: &dyn Fn() -> bool, limite_s: 
     let t0 = agora_ms();
     let (mut acum, mut falado, mut parou, mut primeira) = (String::new(), 0usize, false, true);
     let mut comecou = false;
-    let mut fala = |acum: &str, falado: &mut usize, parou: &mut bool, fim: bool, comecou: &mut bool| {
+    let fala = |acum: &str, falado: &mut usize, parou: &mut bool, fim: bool, comecou: &mut bool| {
         let Some((motor, voz)) = fluxo.as_ref() else { return };
         if *parou {
             return;

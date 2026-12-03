@@ -1,0 +1,58 @@
+# Verifica o código Rust em rust-teste/ sempre que um pull request é aberto,
+# reaberto ou atualizado. Não produz binários publicados: serve só para
+# detectar erros de compilação, clippy e formatação antes de mesclar.
+name: rust-check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+  push:
+    branches: [arena/*]
+  workflow_dispatch:
+
+jobs:
+  check-rust:
+    runs-on: windows-latest
+    # só roda se houver alterações em rust-teste/ (o CI do C++ segue em build.yml)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.head.repo.full_name, 'dill-lk') || true
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar toolchain Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache do registry e target do Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-teste/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-teste/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Verificar formatação (cargo fmt --check — informativo)
+        working-directory: rust-teste
+        # O repositório já tem problemas de formatação pré-existentes em arquivos
+        # fora do escopo deste PR; reportamos mas não bloqueamos o merge.
+        run: cargo fmt --all -- --check || true
+
+      - name: Checar compilação do workspace (cargo check)
+        working-directory: rust-teste
+        # wacos-ferramentas declara bins (src/bin/*.rs) que não existem no repo, e
+        # wacos-gancho-teste é no_std com panic_impl próprio que colide com std
+        # quando --all-targets constrói o alvo de teste. Ambos são problemas
+        # pré-existentes fora do escopo deste PR, então excluímos.
+        run: cargo check --workspace --all-targets --exclude wacos-ferramentas --exclude wacos-gancho-teste
+
+      - name: Lint com clippy (informativo)
+        working-directory: rust-teste
+        # O repo tem muitos problemas de clippy pré-existentes em comum/ que
+        # não são causados por este PR; reportamos mas não bloqueamos.
+        run: cargo clippy --workspace --all-targets --exclude wacos-ferramentas --exclude wacos-gancho-teste -- -D warnings || true

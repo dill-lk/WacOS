@@ -95,8 +95,6 @@ struct S {
     msg: String,
     end_event: HANDLE,
     locked_event: HANDLE,
-    /// fomos nós que ligamos o DisableLockWorkstation (desligar ao sair)
-    policy_set: bool,
     power_rc: RectF,
     menu_rc: RectF,
 }
@@ -109,32 +107,15 @@ fn phase() -> i32 {
 }
 /// o Windows trata o Win+L antes de qualquer gancho: a política do usuário DisableLockWorkstation fica ligada SÓ enquanto
 /// o Shell roda; ao sair, cair ou ser encerrado (vigia), ela é apagada antes de bloquear o Windows de verdade
-fn policy_off() {
-    unsafe {
-        let mut k = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, POL_KEY, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &mut k).is_err() {
-            return;
-        }
-        let _ = RegDeleteValueW(k, w!("DisableLockWorkstation"));
-        let (mut vals, mut subs) = (1u32, 1u32);
-        let _ = RegQueryInfoKeyW(k, PWSTR::null(), None, None, Some(&mut subs), None, None, Some(&mut vals), None, None, None, None);
-        let _ = RegCloseKey(k);
-        if vals == 0 && subs == 0 {
-            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, POL_KEY); // a chave não existia antes: não deixa rastro
-        }
-    }
-}
-/// bloqueio de verdade: a política precisa estar desligada, senão o LockWorkStation falha; com a política ligada pelo
-/// administrador, desconectar a sessão leva à tela de login do Windows do mesmo jeito
+/// bloqueio de verdade: o Shell não segura mais o Win+L via política DisableLockWorkstation; entrega ao Windows.
 fn lock_windows() {
-    policy_off();
-    s().policy_set = false;
     unsafe {
         if LockWorkStation().is_err() {
             let _ = WTSDisconnectSession(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, false);
         }
     }
 }
+
 fn enabled() -> bool {
     shell::setting("bloqueio", "1") != "0"
 }
@@ -299,6 +280,21 @@ fn date_text() -> String {
 }
 fn time_text() -> String {
     shell::hora(unsafe { &GetLocalTime() }, false, false) // 12 ou 24 horas (issue #43); sem AM/PM, como no Mac
+}
+/// estilo do relógio da tela de bloqueio (ajuste bloqueio_relogio): tema (padrão), vidro (glass) ou classico
+fn lock_relogio() -> &'static str {
+    match shell::setting("bloqueio_relogio", "tema").as_str() {
+        "vidro" => "vidro",
+        "classico" => "classico",
+        _ => "tema",
+    }
+}
+/// tamanho do relógio da tela de bloqueio (ajuste bloqueio_relogio_tamanho, 80-120)
+fn lock_relogio_tamanho() -> f32 {
+    shell::setting("bloqueio_relogio_tamanho", "100").replace(',', ".").parse::<f32>().unwrap_or(100.0).clamp(80.0, 120.0) / 100.0
+}
+fn lock_mostrar_data() -> bool {
+    shell::setting("bloqueio_mostrar_data", "1") != "0"
 }
 /// fonte de entrada, como o Mac mostra no canto
 fn input_name() -> String {
@@ -540,29 +536,34 @@ unsafe fn draw(dc: &ID2D1DeviceContext, m: &Mon, ww: f32, hh: f32, now: f64) {
         }
         None => br.cast().unwrap(),
     };
+    let sz = lock_relogio_tamanho();
     if tahoe_lock() {
         // macOS 26: data menor e branca; relógio fino de vidro (medidas do vídeo, 1080p)
         br.SetColor(&col(1.0, 1.0, 1.0, 0.92 * top_a));
-        if let Some(l) = lay(&date_text(), "SF Pro Display", 25.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
-            draw_at(dc, &l, ww / 2.0, 122.0, &br.cast().unwrap());
+        if lock_mostrar_data() {
+            if let Some(l) = lay(&date_text(), "SF Pro Display", 25.0 * sz, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
+                draw_at(dc, &l, ww / 2.0, 122.0, &br.cast().unwrap());
+            }
         }
-        if let Some(l) = lay(&time_text(), "SF Pro Display", 124.0, DWRITE_FONT_WEIGHT_NORMAL, ww, false) {
-            glass_text(dc, &l, ww / 2.0, 238.0, vib.as_ref(), top_a);
+        if let Some(l) = lay(&time_text(), "SF Pro Display", 124.0 * sz, DWRITE_FONT_WEIGHT_NORMAL, ww, false) {
+            glass_text(dc, &l, ww / 2.0, 238.0 * sz, vib.as_ref(), top_a);
         }
     } else {
-        if let Some(l) = lay(&date_text(), "SF Pro Display", 28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
-            ink.SetOpacity(0.92 * top_a);
-            if vib.is_none() {
-                br.SetColor(&col(1.0, 1.0, 1.0, 0.75 * top_a));
+        if lock_mostrar_data() {
+            if let Some(l) = lay(&date_text(), "SF Pro Display", 28.0 * sz, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
+                ink.SetOpacity(0.92 * top_a);
+                if vib.is_none() {
+                    br.SetColor(&col(1.0, 1.0, 1.0, 0.75 * top_a));
+                }
+                draw_at(dc, &l, ww / 2.0, 125.0, &ink);
             }
-            draw_at(dc, &l, ww / 2.0, 125.0, &ink);
         }
-        if let Some(l) = lay(&time_text(), "SF Pro Display", 133.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
+        if let Some(l) = lay(&time_text(), "SF Pro Display", 133.0 * sz, DWRITE_FONT_WEIGHT_SEMI_BOLD, ww, false) {
             ink.SetOpacity(0.97 * top_a);
             if vib.is_none() {
                 br.SetColor(&col(1.0, 1.0, 1.0, 0.80 * top_a));
             }
-            draw_at(dc, &l, ww / 2.0, 248.0, &ink);
+            draw_at(dc, &l, ww / 2.0, 248.0 * sz, &ink);
         }
     }
     dc.SetTransform(&base);
@@ -1172,7 +1173,7 @@ fn start_watchdog() {
         st.end_event = CreateEventW(None, true, false, pc(&wz(&format!("ShellBloqueioFim-{pid}")))).unwrap_or_default();
         st.locked_event = CreateEventW(None, true, false, pc(&wz(&format!("ShellBloqueioAtivo-{pid}")))).unwrap_or_default();
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-        let mut cmd = wz(&format!("\"{exe}\" --vigia {pid} {}", st.policy_set as i32));
+        let mut cmd = wz(&format!("\"{exe}\" --vigia {pid}"));
         let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
         let mut pi = PROCESS_INFORMATION::default();
         if CreateProcessW(None, PWSTR(cmd.as_mut_ptr()), None, None, false, CREATE_NO_WINDOW, None, None, &si, &mut pi).is_ok() {
@@ -1209,18 +1210,6 @@ pub fn create(hi: HINSTANCE) {
         let ok = UserConsentVerifier::CheckAvailabilityAsync().and_then(|a| a.get()).is_ok_and(|v| v == UserConsentVerifierAvailability::Available);
         HELLO_OK.store(ok, Ordering::SeqCst);
     });
-    if !st.preview && enabled() && shell::setting("tecla_windows_launchpad", "1") == "1" && shell::setting("bloqueio_winl", "1") != "0" {
-        unsafe {
-            let mut cur = 0u32;
-            let mut cb = 4u32;
-            let already = RegGetValueW(HKEY_CURRENT_USER, POL_KEY, w!("DisableLockWorkstation"), RRF_RT_REG_DWORD, None, Some(&mut cur as *mut _ as *mut _), Some(&mut cb)).is_ok() && cur == 1;
-            let one = 1u32.to_le_bytes();
-            if !already && RegSetKeyValueW(HKEY_CURRENT_USER, POL_KEY, w!("DisableLockWorkstation"), REG_DWORD.0, Some(one.as_ptr() as *const _), 4).is_ok() {
-                st.policy_set = true;
-            }
-            log!("bloqueio: Win+L para o Shell (DisableLockWorkstation {})", if st.policy_set { "ligada enquanto o Shell roda" } else if already { "já estava ligada" } else { "ERRO ao ligar" });
-        }
-    }
     if !st.preview {
         start_watchdog();
     }
@@ -1313,19 +1302,11 @@ pub fn fallback() {
     if active() {
         log!("bloqueio: o Shell saiu com a tela travada: bloqueando o Windows");
         lock_windows();
-    } else if s().policy_set {
-        policy_off();
-        s().policy_set = false;
     }
 }
 /// Shell saindo: o Win+L volta para o Windows e o vigia é dispensado
 pub fn stop() {
     let st = s();
-    if st.policy_set {
-        policy_off();
-        st.policy_set = false;
-        log!("bloqueio: DisableLockWorkstation apagada");
-    }
     unsafe {
         if !st.end_event.is_invalid() {
             let _ = SetEvent(st.end_event);
@@ -1336,23 +1317,17 @@ pub fn stop() {
 pub fn watchdog(args: &[String]) -> bool {
     let Some(i) = args.iter().position(|a| a == "--vigia") else { return false };
     let pid: u32 = args.get(i + 1).and_then(|x| x.parse().ok()).unwrap_or(0);
-    let pol = args.get(i + 2).is_some_and(|x| x == "1");
     unsafe {
         let proc_ = OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok();
         let ev = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, pc(&wz(&format!("ShellBloqueioFim-{pid}")))).ok();
         let locked = OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, pc(&wz(&format!("ShellBloqueioAtivo-{pid}")))).ok();
         if let (Some(p), Some(e)) = (proc_, ev) {
             if WaitForMultipleObjects(&[e, p], false, INFINITE) == WAIT_EVENT(WAIT_OBJECT_0.0 + 1) && WaitForSingleObject(e, 0) != WAIT_OBJECT_0 {
-                // o Shell sumiu sem avisar: o Win+L volta para o Windows; se a tela estava travada, bloqueia de verdade
-                if pol {
-                    policy_off();
-                }
+                // o Shell sumiu sem avisar: se a tela estava travada, bloqueia de verdade
                 if locked.is_some_and(|l| WaitForSingleObject(l, 0) == WAIT_OBJECT_0) {
                     lock_windows();
                 }
             }
-        } else if pol {
-            policy_off();
         }
         for h in [proc_, ev, locked].into_iter().flatten() {
             let _ = CloseHandle(h);

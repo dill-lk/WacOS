@@ -509,6 +509,9 @@ struct Geo {
     icon: f32,
     top: f32,
     left: f32,
+    /// deslocamento da grade (Ajustes > Dock > Launchpad: launchpad_pos_x/y, em % da tela)
+    offset_x: f32,
+    offset_y: f32,
 }
 fn layout() -> Geo {
     let st = s();
@@ -521,23 +524,35 @@ fn layout() -> Geo {
             (rc.right as f32 / sc, rc.bottom as f32 / sc)
         },
     };
-    let k = h / 1080.0;
+    // launchpad_escala (70..130, padrão 100): o tamanho inteiro do Launchpad
+    let size = shell::setting("launchpad_escala", "100").replace(',', ".").parse::<f32>().unwrap_or(100.0).clamp(70.0, 130.0) / 100.0;
+    let k = h / 1080.0 * size;
     let step = 216.0 * k;
     // launchpad_icones (issue #40): 1 grande (padrão), 0,85 médio, 0,7 pequeno; a grade fica
     let tam = shell::setting("launchpad_icones", "1").replace(',', ".").parse::<f32>().unwrap_or(1.0).clamp(0.6, 1.0);
-    Geo { w, h, k, step, row_step: 166.0 * k, icon: 108.0 * k * tam, top: (if liquid::on() { 178.0 } else { 140.0 }) * k, left: w / 2.0 - step * (COLS - 1) as f32 / 2.0 }
+    let base_top = (if liquid::on() { 178.0 } else { 140.0 }) * k;
+    // launchpad_pos_x/y (-30..30, padrão 0): move a grade, sem deixar sair da tela
+    let dx = shell::setting("launchpad_pos_x", "0").replace(',', ".").parse::<f32>().unwrap_or(0.0).clamp(-30.0, 30.0) * w / 100.0;
+    let dy = shell::setting("launchpad_pos_y", "0").replace(',', ".").parse::<f32>().unwrap_or(0.0).clamp(-30.0, 30.0) * h / 100.0;
+    let max_x = ((w - (step * (COLS - 1) as f32 + 108.0 * k * tam)) / 2.0).max(0.0);
+    let offset_x = dx.clamp(-max_x, max_x);
+    let min_y = 20.0 * k - base_top;
+    let max_y = h - 10.0 * k - 934.0 * k;
+    let offset_y = dy.clamp(min_y, min_y.max(max_y));
+    Geo { w, h, k, step, row_step: 166.0 * k, icon: 108.0 * k * tam, top: base_top + offset_y, left: w / 2.0 + offset_x - step * (COLS - 1) as f32 / 2.0, offset_x, offset_y }
 }
 fn cell_center(g: &Geo, k: usize) -> Ponto {
     pt(g.left + (k % COLS) as f32 * g.step, g.top + (k / COLS) as f32 * g.row_step)
 }
 fn search_rect(g: &Geo) -> RectF {
+    let cx = g.w / 2.0 + g.offset_x;
     if liquid::on() {
-        return rf(g.w / 2.0 - 240.0 * g.k, 24.0 * g.k, g.w / 2.0 + 240.0 * g.k, 64.0 * g.k);
+        return rf(cx - 240.0 * g.k, g.offset_y + 24.0 * g.k, cx + 240.0 * g.k, g.offset_y + 64.0 * g.k);
     }
-    rf(g.w / 2.0 - 150.0 * g.k, 29.0 * g.k, g.w / 2.0 + 150.0 * g.k, 59.0 * g.k)
+    rf(cx - 150.0 * g.k, g.offset_y + 29.0 * g.k, cx + 150.0 * g.k, g.offset_y + 59.0 * g.k)
 }
 fn dots_y(g: &Geo) -> f32 {
-    930.0 * g.k
+    g.offset_y + 930.0 * g.k
 }
 fn hit_icon(g: &Geo, p: Ponto) -> i32 {
     let st = s();
@@ -691,7 +706,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, g: &Geo) {
     let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: ease, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
     dc.PushLayer(&lp, None);
     let z = 1.10 - 0.10 * zoom_k; // os ícones chegam um pouco maiores e assentam
-    dc.SetTransform(&mat::mul(&mat::scale(z, z, g.w / 2.0, g.h / 2.0), &base));
+    dc.SetTransform(&mat::mul(&mat::scale(z, z, g.w / 2.0 + g.offset_x, g.h / 2.0 + g.offset_y), &base));
     let mut zb = Default::default();
     dc.GetTransform(&mut zb);
     let Ok(br) = dc.CreateSolidColorBrush(&col(1.0, 1.0, 1.0, 1.0), None) else {

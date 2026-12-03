@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use comum::ctxmenu::{self, Item as MItem};
@@ -22,6 +22,7 @@ use comum::windows::Win32::Graphics::Dwm::*;
 use comum::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Win32::Graphics::Imaging::*;
+use comum::windows::Win32::Media::MediaFoundation::*;
 use comum::windows::Win32::Storage::FileSystem::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::DataExchange::*;
@@ -553,6 +554,8 @@ struct Wall {
     style: i32,
     tile: bool,
     bg: u32,
+    /// ajuste `wallpaper_video`: caminho do ficheiro de vídeo para usar como papel de parede animado (Media Foundation)
+    video: String,
 }
 fn read_wall() -> Wall {
     let mut w = Wall { style: 10, ..Default::default() };
@@ -562,6 +565,8 @@ fn read_wall() -> Wall {
         w.style = v.trim().parse().unwrap_or(10);
     }
     w.tile = reg_str(HKEY_CURRENT_USER, d, "TileWallpaper").is_some_and(|v| v.trim() != "0");
+    // ajuste wallpaper_video: papel de parede em vídeo (Media Foundation). Quando definido, o vídeo substitui a imagem estática.
+    w.video = shell::setting("wallpaper_video", "").trim().to_string();
     w.bg = match reg_str(HKEY_CURRENT_USER, "Control Panel\\Colors", "Background") {
         Some(v) => {
             let n: Vec<u32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -696,10 +701,215 @@ fn load_wallpapers() {
         invalidate(m);
     }
     log!("mesa: papel de parede {} (estilo {}{})", wl.path, wl.style, if wl.tile { ", lado a lado" } else { "" });
+    if !wl.video.is_empty() {
+        start_video();
+    }
     menubar::apply_theme(); // a barra (transparente no Tahoe) refaz a cor do texto
 }
 
+/// papel de parede em vídeo (Media Foundation): decodifica frames RGB32 numa thread própria e guarda o último.
+/// O timer 4 (33 ms) pinta o frame atual em cada monitor.
+fn start_video() {
+    if VIDEO_THREAD.swap(true, Ordering::Relaxed) {
+        return; // já a correr
+    }
+    VIDEO_STOP.store(false, Ordering::Relaxed);
+    let path = shell::setting("wallpaper_video", "");
+    if path.trim().is_empty() {
+        VIDEO_THREAD.store(false, Ordering::Relaxed);
+        return;
+    }
+    let p = path.clone();
+    std::thread::spawn(move || {
+        decode_video_loop(&p);
+        VIDEO_THREAD.store(false, Ordering::Relaxed);
+    });
+}
+
+fn stop_video() {
+    VIDEO_STOP.store(true, Ordering::Relaxed);
+    // espera a thread terminar (até ~1 s)
+    for _ in 0..100 {
+        if !VIDEO_THREAD.load(Ordering::Relaxed) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    *VIDEO.lock().unwrap() = None;
+    VIDEO_GEN.store(0, Ordering::Relaxed);
+    unsafe {
+        let _ = MFShutdown();
+    }
+}
+
+/// desenha o último frame decodificado em cada monitor (timer 4, 33 ms)
+fn video_frame_tick(_h: HWND) {
+    if VIDEO_STOP.load(Ordering::Relaxed) {
+        return;
+    }
+    let st = s();
+    if st.mons.is_empty() {
+        return;
+    }
+    let binding = VIDEO.lock().unwrap();
+    let v = match binding.as_ref() {
+        Some(v) => v,
+        None => return,
+    };
+    // monta um DIB RGB32 para cada monitor e volta a selecionar como wall
+    for m in st.mons.iter_mut() {
+        let (ww, hh) = (m.r.right - m.r.left, m.r.bottom - m.r.top);
+        if ww <= 0 || hh <= 0 {
+            continue;
+        }
+        // escala o frame para preencher o monitor (estilo preencher)
+        let px = scale_frame(v, ww, hh);
+        unsafe {
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: ww, biHeight: -hh, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut();
+            if let Ok(hb) = CreateDIBSection(m.wall_dc, &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                if !bits.is_null() {
+                    std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len());
+                    SelectObject(m.wall_dc, hb);
+                    if !m.wall.is_invalid() {
+                        let _ = DeleteObject(m.wall);
+                    }
+                    m.wall = hb;
+                }
+            }
+        }
+        invalidate(m);
+    }
+}
+
+/// escala um frame RGB32 (w x h) para preencher ww x hh (estilo preencher/center-crop, como o Windows "Preencher")
+fn scale_frame(f: &VideoFrame, ww: i32, hh: i32) -> Vec<u32> {
+    let mut out = vec![0u32; (ww * hh) as usize];
+    if f.w <= 0 || f.h <= 0 {
+        return out;
+    }
+    let kx = ww as f64 / f.w as f64;
+    let ky = hh as f64 / f.h as f64;
+    let k = kx.max(ky); // preencher: cobre tudo, pode cortar
+    let sw = (f.w as f64 * k).round() as i32;
+    let sh = (f.h as f64 * k).round() as i32;
+    let ox = (ww - sw) / 2;
+    let oy = (hh - sh) / 2;
+    // fundo preto nas bordas
+    for i in 0..(ww * hh) as usize {
+        out[i] = 0xFF00_0000;
+    }
+    for ty in 0..sh {
+        let sy = (ty as f64 / sh as f64 * f.h as f64).round() as i32;
+        if sy < 0 || sy >= f.h {
+            continue;
+        }
+        for tx in 0..sw {
+            let sx = (tx as f64 / sw as f64 * f.w as f64).round() as i32;
+            if sx < 0 || sx >= f.w {
+                continue;
+        }
+            let x = ox + tx;
+            let y = oy + ty;
+            if x >= 0 && x < ww && y >= 0 && y < hh {
+                let si = ((sy * f.w + sx) * 4) as usize;
+                let di = ((y * ww + x) * 4) as usize;
+                if si + 3 < f.px.len() && di + 3 < out.len() {
+                    // RGB32 do reader -> BGRA: trocar R<->B, alfa opaco
+                    let r = f.px[si];
+                    let g = f.px[si + 1];
+                    let b = f.px[si + 2];
+                    out[di] = 0xFF00_0000 | (b as u32) << 16 | (g as u32) << 8 | r as u32;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// thread de decodificação do vídeo: lê frames RGB32 via IMFSourceReader e guarda o último.
+fn decode_video_loop(path: &str) {
+    unsafe {
+        if MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).is_err() {
+            log!("mesa: vídeo: MFStartup falhou");
+            VIDEO_THREAD.store(false, Ordering::Relaxed);
+            return;
+        }
+    }
+    let reader = unsafe {
+        let pw = pc(&wz(path));
+        match MFCreateSourceReaderFromURL(pw, None) {
+            Ok(r) => r,
+            Err(_) => {
+                log!("mesa: vídeo: não foi possível abrir {}", path);
+                let _ = MFShutdown();
+                VIDEO_THREAD.store(false, Ordering::Relaxed);
+                return;
+            }
+        }
+    };
+    // pede RGB32 e fica com o tamanho do quadro
+    let mut vw: i32 = 0;
+    let mut vh: i32 = 0;
+    unsafe {
+        let mt = MFCreateMediaType().ok();
+        if let Some(mt) = mt {
+            let _ = mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+            let _ = mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32);
+            let _ = reader.SetCurrentMediaType((MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32).into(), None, &mt);
+        }
+        let _ = reader.SetStreamSelection((MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32).into(), true);
+        // tamanho do quadro do vídeo
+        if let Ok(cmt) = reader.GetCurrentMediaType((MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32).into()) {
+            let _w: u32 = 0; let _h: u32 = 0;
+            if let Ok(size) = cmt.GetUINT64(&MF_MT_FRAME_SIZE) {
+                vw = (size & 0xFFFFFFFF) as i32;
+                vh = ((size >> 32) & 0xFFFFFFFF) as i32;
+            }
+        }
+    }
+    loop {
+        if VIDEO_STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        unsafe {
+            let mut sample: Option<IMFSample> = None;
+            let mut flags: u32 = 0;
+            let mut ts: u32 = 0;
+            if reader.ReadSample((MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32).into(), 0, Some(&mut flags as *mut u32), Some(&mut ts as *mut u32), None, Some(&mut sample as *mut Option<IMFSample>)).is_err() {
+                break;
+            }
+            if (flags as i32) & MF_SOURCE_READERF_ENDOFSTREAM.0 != 0 {
+                // recomeça o vídeo
+                let _ = reader.SetCurrentPosition(std::ptr::null(), &PROPVARIANT::default());
+                continue;
+            }
+            if let Some(sample) = sample {
+                if let Ok(buf) = sample.ConvertToContiguousBuffer() {
+                    if let Ok(mbuf) = buf.cast::<IMFMediaBuffer>() {
+                        let mut pb: *mut u8 = std::ptr::null_mut();
+                        let mut maxlen: u32 = 0;
+                        let mut curlen: u32 = 0;
+                        if mbuf.Lock(&mut pb, Some(&mut maxlen), Some(&mut curlen)).is_ok() && !pb.is_null() {
+                            let n = (maxlen.min(curlen)) as usize;
+                            let mut px = vec![0u8; n];
+                            std::ptr::copy_nonoverlapping(pb, px.as_mut_ptr(), n);
+                            mbuf.Unlock().ok();
+                            *VIDEO.lock().unwrap() = Some(VideoFrame { w: vw, h: vh, px });
+                            VIDEO_GEN.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    unsafe { let _ = MFShutdown(); }
+    VIDEO_THREAD.store(false, Ordering::Relaxed);
+}
+
 // ------------------------------------------------------------------ grade
+
 /// a área de trabalho do monitor principal, em coordenadas da janela dele (a que o Shell reserva: barra e Dock)
 fn work() -> RECT {
     let st = s();
@@ -1455,6 +1665,12 @@ static LS_PEDIDO: Mutex<Vec<((i32, i32), RECT)>> = Mutex::new(Vec::new()); // os
 static LS_BRILHO: Mutex<BTreeMap<(i32, i32), f32>> = Mutex::new(BTreeMap::new()); // o último brilho de cada nome
 static LS_RODANDO: AtomicBool = AtomicBool::new(false);
 static LS_THREAD: AtomicBool = AtomicBool::new(false);
+// ------- papel de parede em vídeo (Media Foundation, ajuste wallpaper_video) -------
+struct VideoFrame { w: i32, h: i32, px: Vec<u8> } // RGB32
+static VIDEO: Mutex<Option<VideoFrame>> = Mutex::new(None); // último frame decodificado
+static VIDEO_GEN: AtomicU64 = AtomicU64::new(0); // gerações: o ticker só desenha quando muda
+static VIDEO_STOP: AtomicBool = AtomicBool::new(false);
+static VIDEO_THREAD: AtomicBool = AtomicBool::new(false);
 fn label_key(lb: &RectF) -> (i32, i32) {
     (lb.left.round() as i32, lb.top.round() as i32)
 }
@@ -3112,6 +3328,16 @@ fn pecofence_precisa_explorer(fundo: bool, explorer: HWND) -> bool {
 fn tick() {
     let st = s();
     st.tick_n += 1;
+    // papel de parede em vídeo: liga/desliga conforme o ajuste wallpaper_video
+    if !st.mons.is_empty() {
+        let want_video = !shell::setting("wallpaper_video", "").is_empty();
+        let running = VIDEO_THREAD.load(Ordering::Relaxed);
+        if want_video && !running {
+            start_video();
+        } else if !want_video && running {
+            stop_video();
+        }
+    }
     if st.tick_n % 4 == 0 && !st.mons.is_empty() {
         set_live(live_wallpaper_now()); // papel de parede animado entrou ou saiu (a cada ~2 s)
         // issue #436: a Visão de Tarefas do Windows (Win+Tab do Windows, quatro dedos) mostra a mesa do Explorador por
@@ -3301,6 +3527,8 @@ unsafe extern "system" fn ctl_proc(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LR
         WM_TIMER => {
             match wp.0 {
                 1 => tick(),
+                // timer 4: quadro do papel de parede em vídeo (33 ms)
+                4 => video_frame_tick(h),
                 2 => {
                     let _ = KillTimer(h, 2);
                     if desk_exists() {
@@ -3612,8 +3840,10 @@ pub fn stop(restart_explorer: bool) {
     if !st.ctl.0.is_null() {
         unsafe {
             let _ = KillTimer(st.ctl, 1);
+            let _ = KillTimer(st.ctl, 4); // papel de parede em vídeo: para o ticker de quadro
         }
     }
+    stop_video(); // encerra a thread de decodificação e libera o frame
     if !restart_explorer {
         restore_min(); // caiu / fim da sessão: só o que é seguro aqui; o vigia abre o Explorador
         return;

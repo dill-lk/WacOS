@@ -1319,11 +1319,71 @@ pub fn render() {
     }
     ui::end(&mut bs().s, false, POINT::default());
 }
+/// a revelação automática da barra (barra_ocultar): com a barra escondida e revelada pelo ponteiro no topo, o
+/// fundo é o próprio papel de parede (como no Mac), não o vidro. Devolve se desenhou.
+struct RevealWallpaper {
+    key: usize,
+    w: i32,
+    h: i32,
+    bitmap: Option<ID2D1Bitmap>,
+}
+static REVEAL_WALL: Mutex<Option<RevealWallpaper>> = Mutex::new(None);
+unsafe fn draw_reveal_wallpaper(rt: &ID2D1RenderTarget, bar: HWND, ww: f32, hh: f32) -> bool {
+    if bar != s().bar || !ocultar() || !s().revelada {
+        return false;
+    }
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    // a chave diz qual papel já foi entregue: igual, a mesa só devolve a tela (sem os pixels)
+    let mut key = REVEAL_WALL.lock().unwrap().as_ref().map(|r| r.key).unwrap_or(0);
+    let Some((screen, px)) = crate::mesa::papel(&mut key) else {
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            log!("barra de menus: não foi possível carregar o papel de parede para a revelação automática");
+        }
+        return false;
+    };
+    let (w, h) = match &px {
+        Some((w, h, _)) => (*w, *h),
+        None => {
+            let g = REVEAL_WALL.lock().unwrap();
+            match g.as_ref() {
+                Some(r) if r.key == key && r.bitmap.is_some() => (r.w, r.h),
+                _ => return false,
+            }
+        }
+    };
+    // papel novo (ou bitmap ainda não criado): monta o bitmap a partir dos pixels
+    let g = REVEAL_WALL.lock().unwrap();
+    let stale = g.as_ref().map_or(true, |r| r.key != key || r.w != w || r.h != h || r.bitmap.is_none());
+    drop(g);
+    if stale {
+        let Some((_, _, bytes)) = &px else { return false };
+        let Some(bmp) = ui::bitmap(rt, w as u32, h as u32, bytes) else { return false };
+        *REVEAL_WALL.lock().unwrap() = Some(RevealWallpaper { key, w, h, bitmap: Some(bmp) });
+    }
+    let mut r = RECT::default();
+    if GetWindowRect(bar, &mut r).is_err() {
+        return false;
+    }
+    let left = (r.left - screen.left).max(0) as f32;
+    let top = (r.top - screen.top).max(0) as f32;
+    let right = (r.right - screen.left).min(w) as f32;
+    let bottom = (r.bottom - screen.top).min(h) as f32;
+    if right <= left || bottom <= top {
+        return false;
+    }
+    let g = REVEAL_WALL.lock().unwrap();
+    let Some(rw) = g.as_ref() else { return false };
+    let Some(bmp) = rw.bitmap.as_ref() else { return false };
+    rt.DrawBitmap(bmp, Some(&rf(0.0, 0.0, ww, hh)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&rf(left, top, right, bottom)));
+    true
+}
 unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32) {
     let (ww, hh) = (wd, hd);
     let mut dark = ui::dark();
+    // revelação automática: o fundo é o papel de parede, não o vidro
+    let wallpaper_reveal = draw_reveal_wallpaper(rt, bar, ww, hh);
     // sem fundo, ou no Tahoe: a cor do texto e dos ícones segue o papel de parede atrás
-    let bg_on0 = bar_background();
+    let bg_on0 = bar_background() && !wallpaper_reveal;
     if !bg_on0 || liquid::on() {
         dark = wallpaper_top_dark(dark);
     }
@@ -1342,7 +1402,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         fgc = if dark { col(1.0, 1.0, 1.0, 0.96) } else { col(0.0, 0.0, 0.0, 0.90) };
     }
     let liq = backdrop::liquid();
-    let bg_on = bar_background();
+    let bg_on = bar_background() && !wallpaper_reveal;
     let mut veil = if dark { col(0.06, 0.06, 0.07, 0.18) } else { col(1.0, 1.0, 1.0, 0.26) };
     if liq && !backdrop::current().tinted {
         veil.a *= 0.35;
@@ -2905,6 +2965,7 @@ fn revela(on: bool) {
             let _ = ShowWindow(b, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
             if !hide {
                 let _ = SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = InvalidateRect(b, None, false);
             }
         }
     }

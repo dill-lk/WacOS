@@ -33,6 +33,16 @@ const ORB: f32 = 30.0;
 const R: f32 = 22.0;
 /// folga em volta do painel para o brilho (os cliques nela atravessam)
 const M: f32 = 28.0;
+/// Golden Gate (semaforo::aqua): o painel da Siri tem proporções próprias, com orbe maior e mais folga
+fn siri_orb() -> f32 {
+    if semaforo::aqua() { 38.0 } else { ORB }
+}
+fn siri_pad() -> f32 {
+    if semaforo::aqua() { 24.0 } else { PAD }
+}
+fn siri_radius() -> f32 {
+    if semaforo::aqua() { 30.0 } else { R }
+}
 
 static NUM: AtomicI32 = AtomicI32::new(0);
 
@@ -656,8 +666,10 @@ fn animando(now: f64) -> bool {
 fn tfs() -> (IDWriteTextFormat, IDWriteTextFormat) {
     s().tf
         .get_or_insert_with(|| {
-            let q = ui::fmt(12.5, DWRITE_FONT_WEIGHT_NORMAL);
-            let a = ui::fmt(15.0, DWRITE_FONT_WEIGHT_NORMAL);
+            // Golden Gate: texto um pouco maior
+            let (qs, as_) = if semaforo::aqua() { (13.5, 16.5) } else { (12.5, 15.0) };
+            let q = ui::fmt(qs, DWRITE_FONT_WEIGHT_NORMAL);
+            let a = ui::fmt(as_, DWRITE_FONT_WEIGHT_NORMAL);
             unsafe {
                 for f in [&q, &a] {
                     let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -681,7 +693,8 @@ fn paint() {
     let dark = ui::dark();
     let (tf_q, tf_a) = tfs();
     let ww = st.w;
-    let mut text_w = ww - PAD * 2.0 - ORB - 14.0;
+    let (orb, pad, radius) = (siri_orb(), siri_pad(), siri_radius());
+    let mut text_w = ww - pad * 2.0 - orb - 14.0;
     let mut a = if st.busy { format!("{}{}", tr("Pensando"), ".".repeat((st.pontos % 3 + 1) as usize)) } else { st.a.clone() };
     let mut ah = altura_texto(&a, &tf_a, text_w); // a altura do texto inteiro: o painel não cresce aos pulos enquanto ele "digita"
     // a resposta aparece como se fosse digitada (issue #38): ~110 letras por segundo, no máximo 2,2 s
@@ -693,12 +706,12 @@ fn paint() {
         }
     }
     let mut qh = altura_texto(&st.q, &tf_q, text_w);
-    st.content_h = PAD + qh + 8.0 + ah + PAD;
+    st.content_h = pad + qh + 8.0 + ah + pad;
     if st.entrada {
         // só o campo: uma linha (ou mais, se o texto quebrar)
         qh = 0.0;
         ah = altura_texto(if st.texto.is_empty() { "M" } else { &st.texto }, &tf_a, text_w).max(20.0);
-        st.content_h = (ORB + PAD * 2.0).max(PAD + ah + PAD + 4.0);
+        st.content_h = (orb + pad * 2.0).max(pad + ah + pad + 4.0);
     }
     let _ = qh;
     let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -706,7 +719,7 @@ fn paint() {
         let _ = GetMonitorInfoW(MonitorFromWindow(st.wnd, MONITOR_DEFAULTTONEAREST), &mut mi);
     }
     let max_h = (mi.rcWork.bottom - mi.rcWork.top) as f32 / k * 0.6;
-    let h = st.content_h.clamp(ORB + PAD * 2.0, max_h.max(ORB + PAD * 2.0));
+    let h = st.content_h.clamp(orb + pad * 2.0, max_h.max(orb + pad * 2.0));
     st.scroll = st.scroll.clamp(0.0, (st.content_h - h).max(0.0));
     let (wpx, hpx) = (((ww + 2.0 * M) * k).round() as i32, ((h + 2.0 * M) * k).round() as i32);
     unsafe {
@@ -725,7 +738,11 @@ fn paint() {
     st.hh = h;
     if st.glass && (wpx != st.pecas.0 || hpx != st.pecas.1 || dark != st.pecas.2 || now - st.pecas.3 > 250.0) {
         st.pecas = (wpx, hpx, dark, now);
-        backdrop::set_pieces(st.back, wpx as f32, hpx as f32, &[backdrop::Piece { r: rf(mpx, mpx, wpx as f32 - mpx, hpx as f32 - mpx), radius: R * k, ..Default::default() }], if dark { col(0.13, 0.13, 0.14, 0.55) } else { col(0.96, 0.96, 0.97, 0.50) }, 24.0);
+        // Golden Gate: tinta própria (mais azulada e mais opaca)
+        let tint = if semaforo::aqua() {
+            if dark { col(0.12, 0.13, 0.17, 0.64) } else { col(0.93, 0.95, 1.0, 0.62) }
+        } else if dark { col(0.13, 0.13, 0.14, 0.55) } else { col(0.96, 0.96, 0.97, 0.50) };
+        backdrop::set_pieces(st.back, wpx as f32, hpx as f32, &[backdrop::Piece { r: rf(mpx, mpx, wpx as f32 - mpx, hpx as f32 - mpx), radius: radius * k, ..Default::default() }], tint, 24.0);
     }
     let gdc = if st.glass { backdrop::content_begin(st.back, wpx, hpx, k) } else { None };
     st.in_glass = gdc.is_some();
@@ -744,29 +761,33 @@ fn paint() {
             let rt: ID2D1RenderTarget = dc.cast().unwrap();
             let bx = rf(0.0, 0.0, ww, h);
             if !st.in_glass {
-                brilho(&dc, rf(-1.0, -1.0, ww + 1.0, h + 1.0), R + 1.0, now - st.open_at, forca_brilho(now));
+                brilho(&dc, rf(-1.0, -1.0, ww + 1.0, h + 1.0), radius + 1.0, now - st.open_at, forca_brilho(now));
             }
             if !st.glass {
-                br.SetColor(&if dark { col(0.16, 0.16, 0.17, 0.95) } else { col(0.96, 0.96, 0.97, 0.95) });
-                dc.FillRoundedRectangle(&rr(bx, R, R), &br);
+                // Golden Gate: fundo próprio (mais azulado)
+                let bg = if semaforo::aqua() {
+                    if dark { col(0.12, 0.13, 0.17, 0.97) } else { col(0.94, 0.95, 0.98, 0.97) }
+                } else if dark { col(0.16, 0.16, 0.17, 0.95) } else { col(0.96, 0.96, 0.97, 0.95) };
+                br.SetColor(&bg);
+                dc.FillRoundedRectangle(&rr(bx, radius, radius), &br);
             }
             if liquid::on() {
-                liquid::rim0(&rt, bx, R, dark);
+                liquid::rim0(&rt, bx, radius, dark);
             } else {
                 br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.14) } else { col(0.0, 0.0, 0.0, 0.12) });
-                dc.DrawRoundedRectangle(&rr(rf(0.5, 0.5, ww - 0.5, h - 0.5), R, R), &br, 1.0, None);
+                dc.DrawRoundedRectangle(&rr(rf(0.5, 0.5, ww - 0.5, h - 0.5), radius, radius), &br, 1.0, None);
             }
             if !st.in_glass {
-                orbe(&dc, pt(PAD + ORB / 2.0, PAD + ORB / 2.0), ORB / 2.0, now - st.open_at);
+                orbe(&dc, pt(pad + orb / 2.0, pad + orb / 2.0), orb / 2.0, now - st.open_at);
             }
-            let x = PAD + ORB + 14.0;
+            let x = pad + orb + 14.0;
             if st.entrada {
                 // o campo: o texto digitado (ou o convite em cinza), o cursor piscando e o microfone à direita
                 let y0 = (h - ah) / 2.0;
                 let ouvindo = voz::ouvindo();
                 let vazio = st.texto.is_empty();
                 let t = if vazio { tr(if ouvindo { "Ouvindo…" } else { "Pergunte à Siri…" }) } else { st.texto.clone() };
-                let (mx, my) = (ww - PAD - 14.0, h / 2.0);
+                let (mx, my) = (ww - pad - 14.0, h / 2.0);
                 st.mic = rf(mx - 16.0, my - 16.0, mx + 16.0, my + 16.0);
                 if ouvindo {
                     let kk = 0.5 + 0.5 * (now / 220.0).sin() as f32;
@@ -811,8 +832,8 @@ fn paint() {
                     dc.FillRectangle(&rf(cx + 1.0, cy + 1.0, cx + 3.0, cy + ch - 1.0), &br);
                 }
             } else {
-                dc.PushAxisAlignedClip(&rf(x - 2.0, 8.0, ww - PAD + 2.0, h - 8.0), D2D1_ANTIALIAS_MODE_ALIASED);
-                let mut y = PAD - st.scroll;
+                dc.PushAxisAlignedClip(&rf(x - 2.0, 8.0, ww - pad + 2.0, h - 8.0), D2D1_ANTIALIAS_MODE_ALIASED);
+                let mut y = pad - st.scroll;
                 let qh = altura_texto(&st.q, &tf_q, text_w);
                 br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.55) } else { col(0.0, 0.0, 0.0, 0.5) });
                 txt(&dc, &br, &st.q, &tf_q, rf(x, y, x + text_w, y + qh + 4.0));
@@ -862,8 +883,9 @@ fn paint_frente() {
         let mut b2 = mat::ident();
         gd.GetTransform(&mut b2);
         gd.SetTransform(&mat::mul(&mat::trans(M, M), &b2));
-        brilho(&gd, rf(-1.0, -1.0, st.w + 1.0, st.hh + 1.0), R + 1.0, now - st.open_at, forca_brilho(now));
-        orbe(&gd, pt(PAD + ORB / 2.0, PAD + ORB / 2.0), ORB / 2.0, now - st.open_at);
+        brilho(&gd, rf(-1.0, -1.0, st.w + 1.0, st.hh + 1.0), siri_radius() + 1.0, now - st.open_at, forca_brilho(now));
+        let (orb, pad) = (siri_orb(), siri_pad());
+        orbe(&gd, pt(pad + orb / 2.0, pad + orb / 2.0), orb / 2.0, now - st.open_at);
         gd.SetTransform(&b2);
     }
     ui::gpu_end(&mut st.s);
@@ -1206,7 +1228,7 @@ fn mostra_painel(teste: bool) {
     // alinhada ao Spotlight: o mesmo monitor (o do ponteiro), o mesmo centro e o topo do painel na altura do campo dele
     let k = ui::scale(st.wnd);
     st.w = spotlight::largura_campo();
-    let (wpx, hpx) = (((st.w + 2.0 * M) * k).round() as i32, ((ORB + PAD * 2.0 + 2.0 * M) * k).round() as i32);
+    let (wpx, hpx) = (((st.w + 2.0 * M) * k).round() as i32, ((siri_orb() + siri_pad() * 2.0 + 2.0 * M) * k).round() as i32);
     let sp = spotlight::lugar();
     let (x, y) = ((sp.left + sp.right - wpx) / 2, sp.top - (M * k).round() as i32);
     unsafe {
