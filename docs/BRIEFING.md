@@ -123,7 +123,7 @@ para reconhecer processos velhos. Use sempre as macros `EXE_*`.
 abrir (animação de abrir janelas, 180 ms, miniatura DWM), alertas (confirmações do Explorer no alerta do Mac),
 ampliar (zoom do botão verde e fechar animado), anim (relógio de alta precisão, curvas e molas do macOS),
 apps (Dock: fixos em dock.txt, abertos, recentes), atalhos (tarefas do app no menu do Dock),
-backdrop (vidro: Composition + **vidro real** por captura de janelas), bloqueio (tela de bloqueio própria),
+backdrop (vidro: Composition + **vidro real** por captura de janelas), bloqueio (bloqueio seguro do Windows),
 boot (tela de inicialização), cantos (Cantos Ativos), central (Central de Controle + Editar Controles),
 dialogs (Abrir/Salvar trocado por fora), dock, foto/fotogpu (fotos de janelas), genio (efeito gênio),
 indice (índice de arquivos do Spotlight), instalados (lista de apps), jogo (Modo Jogo: jogo na frente desliga vidro real, ganchos de posição e de mouse, Cantos Ativos e o índice; `modo_jogo`, `jogos.txt`), janelas (aplica a SequoiaWindow.dll),
@@ -209,8 +209,7 @@ fora do contêiner: `bin/icones-sistema/ajuste.ps1` lançado pelo WMI.
 Chaves (padrão): `ajustes_pagina=geral` `ampliacao=0` `ampliacao_tamanho=128` `animar_abertura=1`
 `animar_janelas=1` `animar_paineis=1` `aparencia_auto` `apps_ordem` `atalhos_mac=1` `banners_mac=1`
 `barra_bateria=1` `barra_bluetooth=1` `barra_fundo=1` `barra_icones` `barra_icones_todos=0` `barra_som=1`
-`barra_spotlight=1` `barra_teclado=1` `barra_wifi=1` `bloqueio=1` `bloqueio_ao_apagar=1` `bloqueio_desfoque=0`
-`bloqueio_winl=1` `boot=0` `canto_nota_rapida=1` `central_veu=1` `chromium_sem_oclusao=1`
+`barra_spotlight=1` `barra_teclado=1` `barra_wifi=1` `boot=0` `canto_nota_rapida=1` `central_veu=1` `chromium_sem_oclusao=1`
 `clique_mostra_mesa=1` `destaque=azul` `dialogo_por_fora=1` `dock_clique_oculta=1` `estilo_icones=padrao`
 (padrao/escuro/transparente/tingido) `explorer` (1 / 0 / fundo) `finder_padrao=1` `finder_reserva=1`
 `genio=1` `genio_motor=composicao` `idioma=pt` (pt/en) `indicadores=1` `janelas_mac=1`
@@ -273,9 +272,15 @@ chaves que faltam em cada idioma (texto novo: pôr no en e, se der, nos outros).
 - **Ícones do Windows trocados**: `tools/icones-sistema.ps1` (HKCU; backup `docs/backup-icones-sistema.json`;
   `-Desfazer`) e `tools/icones-sistema-extra.ps1` (desktop.ini das pastas do usuário + HKLM Shell Icons com
   administrador; backups em `docs/`).
-- **Tela de bloqueio própria** (`bloqueio.cpp`): Win+L do Windows não pode ser desligado sem administrador
-  (a chave `DisableLockWorkstation` é só leitura para o usuário), então a do Windows ainda aparece em
-  alguns casos. A troca completa da tela de logon/bloqueio do Windows é o trabalho do AuthUX (seção 12).
+- **Tela de bloqueio**: o Shell normal usa exclusivamente a tela segura de entrada do Windows para evitar duas
+  telas de bloqueio. WacOS só inicia depois do login do Windows e não substitui `WindowsLockScreen.exe` nem o
+  desktop seguro.
+- **Spotlight e Launchpad**: aparência do Spotlight selecionável independentemente do tema global (Seguir o Tema,
+  Sequoia, Tahoe ou Golden Gate); tamanho e posição são ajustáveis em Ajustes. No Tahoe/Golden Gate, o Launchpad
+  abre como o modo Aplicativos do Spotlight; o tamanho dos ícones também é configurável em Personalizar o Dock.
+- **Papéis de parede animados**: escolha vídeos locais em Ajustes > Imagem de Fundo para reprodução nativa por
+  Media Foundation, atrás dos ícones da Mesa. Apps como o Lively Wallpaper continuam sendo detectados quando
+  nenhum vídeo interno está selecionado.
 - **Atualizações**: travadas no 25H2 (`tools/travar-atualizacoes.ps1`, backup `docs/backup-atualizacoes.json`).
 
 ---

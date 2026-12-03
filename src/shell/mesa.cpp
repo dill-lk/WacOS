@@ -26,15 +26,28 @@
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <wincodec.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
 #include <tlhelp32.h>
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <mutex>
+#include <memory>
+#include <new>
 #include <thread>
+#include <system_error>
 #include <cmath>
+#include <cstring>
 #include "../comum/idioma.h"
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfreadwrite.lib")
+#pragma comment(lib, "mfuuid.lib")
 
 void BeginEditAt(int idx);  // renomear no lugar (F2), mais abaixo
 
@@ -117,6 +130,32 @@ struct Mon {
     ID2D1DCRenderTarget* rt = nullptr;
 };
 std::vector<Mon> g_mons;
+void Invalidate(Mon& m);
+
+struct VideoFrame {
+    UINT width = 0, height = 0;
+    std::uint64_t seq = 0;
+    std::vector<BYTE> pixels;
+};
+std::mutex g_videoMx;
+std::shared_ptr<VideoFrame> g_videoFrame;
+std::shared_ptr<std::atomic_bool> g_videoStop;
+std::thread g_videoThread;
+std::wstring g_videoPath;
+std::atomic<bool> g_videoReady{ false };
+std::atomic<bool> g_videoFailed{ false };
+std::atomic<std::uint64_t> g_videoGeneration{ 0 };
+std::uint64_t g_videoSeq = 0, g_videoDrawn = 0;
+HDC g_videoDC = nullptr;
+HBITMAP g_videoBmp = nullptr, g_videoOld = nullptr;
+void* g_videoBits = nullptr;
+UINT g_videoWidth = 0, g_videoHeight = 0;
+int g_videoStyle = 10;
+bool g_videoTile = false;
+COLORREF g_videoBg = RGB(0, 0, 0);
+extern bool g_live;
+void SetLive(bool on);
+void RefreshLiveLabels();
 
 // ------------------------------------------------------------------ ícones
 struct Item {
@@ -421,8 +460,240 @@ HBITMAP BuildWall(int W, int H, const Wall& wl, HDC dc) {
     return hb;
 }
 
+void LoadWallpapers();
+
+void DecodeVideo(std::wstring path, std::shared_ptr<std::atomic_bool> stop, std::uint64_t generation) {
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    bool mfStarted = SUCCEEDED(hr);
+    IMFAttributes* attrs = nullptr;
+    IMFSourceReader* reader = nullptr;
+    IMFMediaType* type = nullptr;
+    IMFMediaType* current = nullptr;
+    if (SUCCEEDED(hr)) hr = MFCreateAttributes(&attrs, 1);
+    if (SUCCEEDED(hr)) hr = attrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+    if (SUCCEEDED(hr)) hr = MFCreateSourceReaderFromURL(path.c_str(), attrs, &reader);
+    if (SUCCEEDED(hr)) {
+        reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+        hr = MFCreateMediaType(&type);
+    }
+    if (SUCCEEDED(hr)) hr = type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    if (SUCCEEDED(hr)) hr = type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    if (SUCCEEDED(hr)) hr = reader->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, type);
+    if (SUCCEEDED(hr)) hr = reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &current);
+    UINT width = 0, height = 0;
+    if (SUCCEEDED(hr)) hr = MFGetAttributeSize(current, MF_MT_FRAME_SIZE, &width, &height);
+    if (SUCCEEDED(hr) && (!width || !height || (std::uint64_t)width * height > 33554432ull))
+        hr = HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+
+    LONG defaultStride = 0;
+    UINT32 strideAttr = 0;
+    if (SUCCEEDED(hr) && SUCCEEDED(current->GetUINT32(MF_MT_DEFAULT_STRIDE, &strideAttr)))
+        defaultStride = (LONG)strideAttr;
+    if (SUCCEEDED(hr) && !defaultStride) MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, width, &defaultStride);
+
+    bool clockStarted = false;
+    LONGLONG firstTimestamp = 0;
+    ULONGLONG clockOrigin = 0;
+    while (SUCCEEDED(hr) && !stop->load()) {
+        DWORD stream = 0, flags = 0;
+        LONGLONG timestamp = 0;
+        IMFSample* sample = nullptr;
+        hr = reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &stream, &flags, &timestamp, &sample);
+        if (FAILED(hr)) { if (sample) sample->Release(); break; }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (sample) sample->Release();
+            PROPVARIANT position; PropVariantInit(&position); position.vt = VT_I8; position.hVal.QuadPart = 0;
+            hr = reader->SetCurrentPosition(GUID_NULL, position);
+            PropVariantClear(&position);
+            clockStarted = false;
+            if (SUCCEEDED(hr)) Sleep(10);
+            continue;
+        }
+        if (!sample) { Sleep(5); continue; }
+
+        IMFMediaBuffer* buffer = nullptr;
+        hr = sample->ConvertToContiguousBuffer(&buffer);
+        if (SUCCEEDED(hr)) {
+            std::shared_ptr<VideoFrame> frame;
+            try {
+                frame = std::make_shared<VideoFrame>();
+                frame->width = width; frame->height = height;
+                frame->pixels.resize((size_t)width * height * 4);
+            } catch (const std::bad_alloc&) { hr = E_OUTOFMEMORY; }
+            IMF2DBuffer* buffer2d = nullptr;
+            if (SUCCEEDED(hr) && SUCCEEDED(buffer->QueryInterface(IID_PPV_ARGS(&buffer2d)))) {
+                BYTE* scanline = nullptr; LONG pitch = 0;
+                hr = buffer2d->Lock2D(&scanline, &pitch);
+                if (SUCCEEDED(hr)) {
+                    if ((std::uint64_t)std::abs((std::int64_t)pitch) >= (std::uint64_t)width * 4) {
+                        for (UINT y = 0; y < height; y++)
+                            memcpy(frame->pixels.data() + (size_t)y * width * 4, scanline + (std::ptrdiff_t)y * pitch, (size_t)width * 4);
+                    } else hr = E_FAIL;
+                    buffer2d->Unlock2D();
+                }
+                buffer2d->Release();
+            } else if (SUCCEEDED(hr)) {
+                BYTE* data = nullptr; DWORD maxLength = 0, length = 0;
+                hr = buffer->Lock(&data, &maxLength, &length);
+                size_t rowBytes = (size_t)width * 4;
+                LONG pitch = defaultStride ? defaultStride : (LONG)rowBytes;
+                size_t pitchAbs = (size_t)std::abs((std::int64_t)pitch);
+                if (SUCCEEDED(hr) && data && pitchAbs >= rowBytes && length >= pitchAbs * height) {
+                    for (UINT y = 0; y < height; y++) {
+                        UINT sourceY = pitch > 0 ? height - 1 - y : y;
+                        memcpy(frame->pixels.data() + (size_t)y * rowBytes, data + (size_t)sourceY * pitchAbs, rowBytes);
+                    }
+                } else if (SUCCEEDED(hr)) hr = E_FAIL;
+                if (data) buffer->Unlock();
+            }
+            if (SUCCEEDED(hr) && !stop->load()) {
+                if (!clockStarted) { clockStarted = true; firstTimestamp = timestamp; clockOrigin = GetTickCount64(); }
+                ULONGLONG due = clockOrigin + (ULONGLONG)std::max<LONGLONG>(0, timestamp - firstTimestamp) / 10000;
+                while (!stop->load() && GetTickCount64() < due) Sleep((DWORD)std::min<ULONGLONG>(20, due - GetTickCount64()));
+                if (!stop->load()) {
+                    std::lock_guard<std::mutex> lock(g_videoMx);
+                    if (generation == g_videoGeneration.load()) {
+                        frame->seq = ++g_videoSeq;
+                        g_videoFrame = std::move(frame);
+                        g_videoReady.store(true);
+                        g_videoFailed.store(false);
+                    }
+                }
+            }
+            buffer->Release();
+        }
+        sample->Release();
+        if (FAILED(hr)) break;
+    }
+
+    if (generation == g_videoGeneration.load()) {
+        g_videoReady.store(false);
+        if (!stop->load()) {
+            g_videoFailed.store(true);
+            Log(L"mesa: não foi possível reproduzir o vídeo de fundo (HRESULT 0x%08lX)", (unsigned long)hr);
+        }
+    }
+    if (current) current->Release();
+    if (type) type->Release();
+    if (reader) reader->Release();
+    if (attrs) attrs->Release();
+    if (mfStarted) MFShutdown();
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+void StartVideo(const std::wstring& path) {
+    if (path == g_videoPath) return;
+    if (g_videoStop) g_videoStop->store(true);
+    std::uint64_t generation = ++g_videoGeneration;
+    if (g_videoThread.joinable()) g_videoThread.join();
+    g_videoPath = path;
+    g_videoReady.store(false);
+    g_videoFailed.store(false);
+    {
+        std::lock_guard<std::mutex> lock(g_videoMx);
+        g_videoFrame.reset();
+        g_videoDrawn = 0;
+    }
+    LoadWallpapers();
+    if (path.empty()) { if (g_ctl) KillTimer(g_ctl, 4); return; }
+    if (g_ctl) SetTimer(g_ctl, 4, 33, nullptr);
+    try { g_videoStop = std::make_shared<std::atomic_bool>(false); }
+    catch (const std::bad_alloc&) {
+        g_videoFailed.store(true);
+        if (g_ctl) KillTimer(g_ctl, 4);
+        Log(L"mesa: memória insuficiente para iniciar o vídeo de fundo");
+        return;
+    }
+    auto stop = g_videoStop;
+    try { g_videoThread = std::thread(DecodeVideo, path, stop, generation); }
+    catch (const std::system_error&) {
+        g_videoReady.store(false); g_videoFailed.store(true);
+        if (g_ctl) KillTimer(g_ctl, 4);
+        Log(L"mesa: não foi possível iniciar a reprodução do vídeo de fundo");
+    }
+}
+
+void FreeVideoBitmap() {
+    if (g_videoDC && g_videoOld) SelectObject(g_videoDC, g_videoOld);
+    if (g_videoBmp) DeleteObject(g_videoBmp);
+    if (g_videoDC) DeleteDC(g_videoDC);
+    g_videoDC = nullptr; g_videoBmp = nullptr; g_videoOld = nullptr; g_videoBits = nullptr;
+    g_videoWidth = g_videoHeight = 0;
+}
+
+void VideoFrameTick() {
+    if (g_videoFailed.load()) { if (g_ctl) KillTimer(g_ctl, 4); return; }
+    std::shared_ptr<VideoFrame> frame;
+    {
+        std::lock_guard<std::mutex> lock(g_videoMx);
+        frame = g_videoFrame;
+        if (!frame || frame->seq == g_videoDrawn) return;
+        g_videoDrawn = frame->seq;
+    }
+    if (g_live) SetLive(false);
+    if (!g_videoDC) g_videoDC = CreateCompatibleDC(nullptr);
+    if (!g_videoDC) return;
+    if (!g_videoBmp || g_videoWidth != frame->width || g_videoHeight != frame->height) {
+        BITMAPINFO bi{}; bi.bmiHeader = { sizeof(BITMAPINFOHEADER), (LONG)frame->width, -(LONG)frame->height, 1, 32, BI_RGB };
+        void* bits = nullptr;
+        HBITMAP bmp = CreateDIBSection(g_videoDC, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bmp) return;
+        HBITMAP old = (HBITMAP)SelectObject(g_videoDC, bmp);
+        if (!g_videoOld) g_videoOld = old;
+        else if (g_videoBmp) DeleteObject(g_videoBmp);
+        g_videoBmp = bmp; g_videoBits = bits; g_videoWidth = frame->width; g_videoHeight = frame->height;
+    }
+    memcpy(g_videoBits, frame->pixels.data(), frame->pixels.size());
+    GdiFlush();
+    HBRUSH bg = CreateSolidBrush(g_videoBg);
+    int virtualLeft = GetSystemMetrics(SM_XVIRTUALSCREEN), virtualTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int virtualWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN), virtualHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    bool span = g_videoStyle == 22 && virtualWidth > 0 && virtualHeight > 0;
+    double spanScale = span ? std::max((double)virtualWidth / frame->width, (double)virtualHeight / frame->height) : 1;
+    int spanWidth = span ? (int)std::lround(frame->width * spanScale) : 0;
+    int spanHeight = span ? (int)std::lround(frame->height * spanScale) : 0;
+    int spanX = span ? (virtualWidth - spanWidth) / 2 : 0;
+    int spanY = span ? (virtualHeight - spanHeight) / 2 : 0;
+    for (auto& m : g_mons) {
+        if (!m.wallDC) continue;
+        int w = m.r.right - m.r.left, h = m.r.bottom - m.r.top;
+        if (bg) { RECT r{ 0, 0, w, h }; FillRect(m.wallDC, &r, bg); }
+        else PatBlt(m.wallDC, 0, 0, w, h, BLACKNESS);
+        if (g_videoStyle == 0 && g_videoTile) {
+            for (int y = 0; y < h; y += (int)frame->height)
+                for (int x = 0; x < w; x += (int)frame->width)
+                    BitBlt(m.wallDC, x, y, (int)frame->width, (int)frame->height, g_videoDC, 0, 0, SRCCOPY);
+        } else if (g_videoStyle == 0) {
+            BitBlt(m.wallDC, (w - (int)frame->width) / 2, (h - (int)frame->height) / 2,
+                   (int)frame->width, (int)frame->height, g_videoDC, 0, 0, SRCCOPY);
+        } else if (g_videoStyle == 2) {
+            SetStretchBltMode(m.wallDC, HALFTONE);
+            StretchBlt(m.wallDC, 0, 0, w, h, g_videoDC, 0, 0, (int)frame->width, (int)frame->height, SRCCOPY);
+        } else if (span) {
+            SetStretchBltMode(m.wallDC, HALFTONE);
+            int sx = (int)std::lround((m.r.left - virtualLeft - spanX) / spanScale);
+            int sy = (int)std::lround((m.r.top - virtualTop - spanY) / spanScale);
+            int sw = (int)std::lround(w / spanScale), sh = (int)std::lround(h / spanScale);
+            StretchBlt(m.wallDC, 0, 0, w, h, g_videoDC, sx, sy, sw, sh, SRCCOPY);
+        } else {
+            double sx = (double)w / frame->width, sy = (double)h / frame->height;
+            double scale = g_videoStyle == 6 ? std::min(sx, sy) : std::max(sx, sy);
+            int dw = (int)std::lround(frame->width * scale), dh = (int)std::lround(frame->height * scale);
+            SetStretchBltMode(m.wallDC, HALFTONE);
+            StretchBlt(m.wallDC, (w - dw) / 2, (h - dh) / 2, dw, dh, g_videoDC, 0, 0,
+                       (int)frame->width, (int)frame->height, SRCCOPY);
+        }
+        Invalidate(m);
+    }
+    if (bg) DeleteObject(bg);
+}
+
 void LoadWallpapers() {
     Wall wl = ReadWall();
+    g_videoStyle = wl.style; g_videoTile = wl.tile;
+    g_videoBg = RGB((wl.bg >> 16) & 255, (wl.bg >> 8) & 255, wl.bg & 255);
     for (auto& m : g_mons) {
         if (!m.wallDC) continue;
         int W = m.r.right - m.r.left, H = m.r.bottom - m.r.top;
@@ -1910,9 +2181,14 @@ bool PecoFencePrecisaExplorer(bool fundo, HWND explorer) {
 
 // máquina de estados, a cada 500 ms
 void Tick() {
+    std::wstring video = shell::Setting(L"wallpaper_video", L"");
+    if (video != g_videoPath) StartVideo(video);
     {   // papel de parede animado entrou ou saiu (a cada ~2 s); com ele, a cor dos nomes acompanha o papel de parede
         static int n;
-        if (++n % 4 == 0 && !g_mons.empty()) { SetLive(LiveWallpaperNow()); RefreshLiveLabels(); }
+        if (++n % 4 == 0 && !g_mons.empty()) {
+            SetLive(g_videoReady.load() ? false : LiveWallpaperNow());
+            RefreshLiveLabels();
+        }
     }
     // explorer=0 / explorer=1 / explorer=fundo mandam. Sem o ajuste e com o Shell como shell do Windows: fundo.
     // Sem nenhum Explorador na sessão o Windows não liga o desfoque (transparência): o vidro do Dock, da barra e
@@ -2045,6 +2321,7 @@ LRESULT CALLBACK CtlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == 1) Tick();
         if (w == 2) { KillTimer(h, 2); if (DeskExists()) Reload(); }
+        if (w == 4) VideoFrameTick();
         if (w == 7) { KillTimer(h, 7); PostMessageW(h, WM_MS_REBUILD, 1, 0); }  // a tela assentou: confere e refaz
         if (w == 3) {  // widgets mudaram de lugar?
             if (!DeskExists()) return 0;
@@ -2317,6 +2594,12 @@ void mesa::NoExplorerOnExit() { g_noExplorerOnExit = true; }
 void mesa::Stop(bool restartExplorer) {
     bool was = g_standalone || (DeskExists() && !ExplorerProgman());
     if (g_ctl) KillTimer(g_ctl, 1);
+    if (g_ctl) KillTimer(g_ctl, 4);
+    if (g_videoStop) g_videoStop->store(true);
+    ++g_videoGeneration;
+    if (g_videoThread.joinable()) g_videoThread.join();
+    g_videoReady.store(false);
+    FreeVideoBitmap();
     if (!restartExplorer) {  // caiu / fim da sessão: só o que é seguro aqui; o vigia abre o Explorador
         if (g_minChanged) { SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(g_origMin), &g_origMin, 0); g_minChanged = false; }
         if (g_live) RestoreExplorerIcons();

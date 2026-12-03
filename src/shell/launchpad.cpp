@@ -339,28 +339,38 @@ int Pages() { return std::max(1, (int)(g_view.size() + PER_PAGE - 1) / PER_PAGE)
 // Geometria em DIPs. No vídeo (1080 de altura): colunas a cada 216, linhas a cada 166, primeira
 // linha centrada em 140, ícones de ~86 de desenho (108 com a margem do ícone do Mac), nome 67 abaixo
 // do centro do ícone, busca de 300 × 30 em y = 29, bolinhas em y = 930. Aqui tudo escala com a altura.
-struct Geo { float W, H, k, step, rowStep, icon, top, left; };
+struct Geo { float W, H, k, step, rowStep, icon, top, left, offsetX, offsetY; };
 Geo Layout() {
     RECT rc; GetClientRect(g_wnd, &rc);
     float sc = ui::Scale(g_wnd);
     Geo g{};
     g.W = rc.right / sc; g.H = rc.bottom / sc;
-    g.k = g.H / 1080;
+    float size = (float)std::clamp(_wtof(shell::Setting(L"launchpad_escala", L"100").c_str()), 70.0, 130.0) / 100.f;
+    g.k = g.H / 1080 * size;
     g.step = 216 * g.k;
     g.rowStep = 166 * g.k;
     // launchpad_icones (issue #40: "os ícones são grandes demais"): 1 grande (padrão), 0,85 médio, 0,7 pequeno; a grade fica
     g.icon = 108 * g.k * (float)std::clamp(_wtof(shell::Setting(L"launchpad_icones", L"1").c_str()), 0.6, 1.0);
-    g.top = (liquid::On() ? 178 : 140) * g.k;  // centro da primeira linha (Tahoe: abaixo das categorias)
-    g.left = g.W / 2 - g.step * (COLS - 1) / 2;  // centro da primeira coluna
+    float baseTop = (liquid::On() ? 178 : 140) * g.k;  // centro da primeira linha (Tahoe: abaixo das categorias)
+    float dx = (float)std::clamp(_wtof(shell::Setting(L"launchpad_pos_x", L"0").c_str()), -30.0, 30.0) * g.W / 100.f;
+    float dy = (float)std::clamp(_wtof(shell::Setting(L"launchpad_pos_y", L"0").c_str()), -30.0, 30.0) * g.H / 100.f;
+    float maxX = std::max(0.f, (g.W - (g.step * (COLS - 1) + g.icon)) / 2);
+    g.offsetX = std::clamp(dx, -maxX, maxX);
+    float minY = 20 * g.k - baseTop;
+    float maxY = g.H - 10 * g.k - 934 * g.k;
+    g.offsetY = std::clamp(dy, minY, std::max(minY, maxY));
+    g.top = baseTop + g.offsetY;
+    g.left = g.W / 2 + g.offsetX - g.step * (COLS - 1) / 2;  // centro da primeira coluna
     return g;
 }
 
 D2D1_POINT_2F CellCenter(const Geo& g, int k) { return { g.left + (k % COLS) * g.step, g.top + (k / COLS) * g.rowStep }; }
 D2D1_RECT_F SearchRect(const Geo& g) {
-    if (liquid::On()) return { g.W / 2 - 240 * g.k, 24 * g.k, g.W / 2 + 240 * g.k, 64 * g.k };  // Tahoe: cápsula mais larga
-    return { g.W / 2 - 150 * g.k, 29 * g.k, g.W / 2 + 150 * g.k, 59 * g.k };
+    float cx = g.W / 2 + g.offsetX;
+    if (liquid::On()) return { cx - 240 * g.k, g.offsetY + 24 * g.k, cx + 240 * g.k, g.offsetY + 64 * g.k };  // Tahoe: cápsula mais larga
+    return { cx - 150 * g.k, g.offsetY + 29 * g.k, cx + 150 * g.k, g.offsetY + 59 * g.k };
 }
-float DotsY(const Geo& g) { return 930 * g.k; }
+float DotsY(const Geo& g) { return g.offsetY + 930 * g.k; }
 
 int HitIcon(const Geo& g, D2D1_POINT_2F p) {
     int first = g_page * PER_PAGE;
@@ -614,7 +624,7 @@ void Paint() {
     dc->CreateLayer(nullptr, &layer);
     dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), ease), layer);
     float z = 1.10f - 0.10f * zoomK;  // os ícones chegam um pouco maiores e assentam (como no Mac)
-    dc->SetTransform(D2D1::Matrix3x2F::Scale(z, z, { g.W / 2, g.H / 2 }));
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(z, z, { g.W / 2 + g.offsetX, g.H / 2 + g.offsetY }));
 
     ID2D1SolidColorBrush* br = nullptr;
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br);
