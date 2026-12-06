@@ -345,6 +345,8 @@ Page Energia() {
     p.groups.push_back(G({ Toggle(L"Modo Jogo", [] { return Setting(L"modo_jogo", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"modo_jogo", v ? L"1" : L"0"); },
                                   L"Quando um jogo vem para a frente, o WacOS desliga o vidro real, os efeitos que acompanham o mouse e os Cantos Ativos e passa a usar menos processador, até o jogo fechar. Jogos que não forem reconhecidos podem ser postos em jogos.txt, na pasta de ajustes.") }));
+    p.groups.push_back(G({ Button(L"Com o Modo leve em Automático, a Economia de Energia do Windows também ativa o Modo leve.",
+                                  L"Ajustes de Bateria…", [] { OpenUri(L"ms-settings:batterysaver"); }) }, L"Economia de Energia do Windows"));
     p.groups.push_back(Plain(Buttons({ { L"Opções de Energia…", [] { OpenUri(L"ms-settings:powersleep"); } } })));
     return p;
 }
@@ -1412,8 +1414,10 @@ Page TransparenciaEfeitos() {
         MEMORYSTATUSEX ms{ sizeof(ms) }; GlobalMemoryStatusEx(&ms);
         SYSTEM_INFO si{}; GetNativeSystemInfo(&si);
         SYSTEM_POWER_STATUS ps{};
-        bool bat = GetSystemPowerStatus(&ps) && ps.ACLineStatus == 0;
-        return bat || ms.ullTotalPhys / (1024.0 * 1024 * 1024) <= 10.0 || si.dwNumberOfProcessors <= 4;
+        bool powerStatus = GetSystemPowerStatus(&ps) != FALSE;
+        bool bat = powerStatus && ps.ACLineStatus == 0;
+        bool energySaver = powerStatus && ps.SystemStatusFlag != 0;
+        return bat || energySaver || ms.ullTotalPhys / (1024.0 * 1024 * 1024) <= 10.0 || si.dwNumberOfProcessors <= 4;
     }();
 
     // material: três miniaturas (papel de parede com um Dock de vidro em cima)
@@ -1569,12 +1573,12 @@ Page TransparenciaEfeitos() {
                       [](bool v) { SetSetting(L"animar_abertura", v ? L"1" : L"0"); });
     p.groups.push_back(G({ genie, anim }, L"Efeitos"));
 
-    // Modo leve (src/shell/leve.cpp): PC fraco ou notebook na bateria
+    // Modo leve (src/shell/leve.cpp): PC fraco, notebook na bateria ou Economia de Energia do Windows
     Row leve = Popup(L"Modo leve", { L"Automático", L"Ligado", L"Desligado" },
                      [] { auto v = Setting(L"modo_leve", L"auto"); return v == L"1" ? 1 : v == L"0" ? 2 : 0; },
                      [](int i) { SetSetting(L"modo_leve", i == 1 ? L"1" : i == 2 ? L"0" : L"auto"); Rebuild(); });
     p.groups.push_back(G({ leve, Note(L"Menos vidro e animações a 60 quadros por segundo, para PCs com vídeo integrado ou pouca memória. "
-                                      L"No Automático, liga na bateria e em PCs com até 8 GB de memória ou 4 núcleos.") }, L"Desempenho"));
+                                      L"No Automático, liga ao usar a bateria, quando a Economia de Energia do Windows está ativa ou em PCs com até 10 GB de memória ou 4 processadores lógicos.") }, L"Desempenho"));
     return p;
 }
 
@@ -2978,7 +2982,8 @@ void OpenUpdatePage() { aj::Push(L"Atualização de Software", Atualizacao); }
 int SidebarIndexFor(const std::wstring& idOrUri) {
     auto& items = SidebarItems();
     std::wstring id = idOrUri;
-    // links ms-settings: → página equivalente
+    // Windows ms-settings links from the Shell route to the nearest WacOS category. Routing is navigation only;
+    // it does not mean that WacOS has implemented every control on the corresponding Windows page.
     static const std::pair<const wchar_t*, const wchar_t*> uris[] = {
         { L"ms-settings:network-wifi", L"wifi" }, { L"ms-settings:bluetooth", L"bluetooth" }, { L"ms-settings:network", L"rede" },
         { L"ms-settings:powersleep", L"energia" }, { L"ms-settings:batterysaver", L"energia" }, { L"ms-settings:about", L"geral" },
@@ -2990,7 +2995,17 @@ int SidebarIndexFor(const std::wstring& idOrUri) {
         { L"ms-settings:emailandaccounts", L"contas" }, { L"ms-settings:gaming", L"jogos" }, { L"ms-settings:typing", L"teclado" },
         { L"ms-settings:keyboard", L"teclado" }, { L"ms-settings:mousetouchpad", L"mouse" }, { L"ms-settings:devices-touchpad", L"trackpad" },
         { L"ms-settings:printers", L"impressoras" }, { L"ms-settings:dateandtime", L"geral" }, { L"ms-settings:windowsupdate", L"geral" },
-        { L"ms-settings:storagesense", L"geral" }, { L"ms-settings:search", L"spotlight" } };
+        { L"ms-settings:storagesense", L"geral" }, { L"ms-settings:search", L"spotlight" },
+        { L"ms-settings:activation", L"geral" }, { L"ms-settings:appsfeatures", L"geral" }, { L"ms-settings:apps-volume", L"som" },
+        { L"ms-settings:autoplay", L"geral" }, { L"ms-settings:backup", L"nuvem" }, { L"ms-settings:clipboard", L"ilha" },
+        { L"ms-settings:connecteddevices", L"bluetooth" }, { L"ms-settings:cortana-windowssearch", L"spotlight" },
+        { L"ms-settings:crossdevice", L"geral" }, { L"ms-settings:defaultapps", L"dock" }, { L"ms-settings:developers", L"experimental" },
+        { L"ms-settings:deviceencryption", L"privacidade" }, { L"ms-settings:disksandvolumes", L"geral" },
+        { L"ms-settings:family-group", L"tempo" }, { L"ms-settings:findmydevice", L"privacidade" }, { L"ms-settings:fonts", L"aparencia" },
+        { L"ms-settings:multitasking", L"dock" }, { L"ms-settings:nightlight", L"telas" }, { L"ms-settings:optionalfeatures", L"geral" },
+        { L"ms-settings:recovery", L"geral" }, { L"ms-settings:regionlanguage", L"geral" }, { L"ms-settings:remotedesktop", L"rede" },
+        { L"ms-settings:sharedexperiences", L"geral" }, { L"ms-settings:speech", L"inteligencia" }, { L"ms-settings:startupapps", L"geral" },
+        { L"ms-settings:themes", L"aparencia" }, { L"ms-settings:troubleshoot", L"geral" }, { L"ms-settings:workplace", L"contas" } };
     if (id.rfind(L"ms-settings:", 0) == 0) {
         std::wstring best;
         size_t len = 0;

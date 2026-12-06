@@ -1693,7 +1693,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     if (!soDock) progresso::Create(hi);  // copiar/mover/apagar: a janela de progresso do Finder no lugar da do Windows
     if (!soDock) cantos::Start();         // Cantos Ativos (Mission Control, mesa, Launchpad... por canto)
     jogo::Start();           // Modo Jogo: jogo na frente desliga o que mais pesa (vidro real, ganchos do mouse...)
-    leve::Start();           // Modo leve: PC fraco ou na bateria (sem vidro real, ~60 quadros/s); vigia tomada/bateria
+    leve::Start();           // Modo leve: PC fraco, bateria ou Economia de Energia (sem vidro real, ~60 quadros/s); vigia o estado de energia
     brilho::Start();         // brilho da tela do notebook na Ilha (issue #39)
     boot::Progress(0.7f);
     tray::Start([] { menubar::Update(); });
