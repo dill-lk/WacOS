@@ -19,12 +19,6 @@ use crate::{log, shell, ui};
 
 const T_ABRE: usize = 1;
 const T_FECHA: usize = 2;
-/// aberta: confere a cada 250 ms se o ponteiro ainda está nela ou no Dock (o aviso de saída do Dock nem sempre chega
-/// e a miniatura ficava na tela com o ponteiro longe, vídeo de usuário de 02/12)
-const T_VIGIA: usize = 3;
-/// aparecer e sumir em ~170 ms (opacidade da janela em camadas e das miniaturas; entra subindo 6 pt, como no Mac)
-const T_FADE: usize = 4;
-const FADE_MS: f32 = 170.0;
 const MAX_JANELAS: usize = 8;
 
 #[derive(Default)]
@@ -44,13 +38,6 @@ struct S {
     anchor: POINT,
     pos: i32,
     sc: f32,
-    /// tamanho da janela aberta (px), para seguir o ícone sem remontar
-    tam: (i32, i32),
-    /// opacidade agora (0..1), a de partida, o alvo e quando a animação começou
-    alfa: f32,
-    alfa0: f32,
-    alvo: f32,
-    fade_t0: u64,
     aberto: bool,
     rastreando: bool,
 }
@@ -70,10 +57,6 @@ fn tamanho() -> f32 {
         _ => 0.8,
     }
 }
-/// a prévia está na tela (o Dock a faz acompanhar o ícone)
-pub fn aberta() -> bool {
-    s().aberto
-}
 /// ligado nos Ajustes (Mesa e Dock > Prévia das janelas)
 pub fn ligado() -> bool {
     shell::setting("dock_previa", "0") == "1"
@@ -88,7 +71,7 @@ fn cria() -> bool {
         let Ok(hi) = GetModuleHandleW(None) else { return false };
         let cls = w!("WacOSDockPrevia");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: hi.into(), lpszClassName: cls, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() });
-        st.wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, cls, w!(""), WS_POPUP, 0, 0, 10, 10, None, None, hi, None).unwrap_or_default();
+        st.wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls, w!(""), WS_POPUP, 0, 0, 10, 10, None, None, hi, None).unwrap_or_default();
         if st.wnd.0.is_null() {
             return false;
         }
@@ -117,18 +100,6 @@ pub fn quer(wins: Vec<(HWND, String)>, anchor: POINT, pos: i32, sc: f32) {
     }
     let mesmo = st.aberto && st.wins.iter().map(|w| w.0).eq(wins.iter().map(|w| w.0));
     if mesmo {
-        // a mesma prévia: só acompanha o ícone (a ampliação o move)
-        if st.anchor != anchor || st.pos != pos {
-            st.anchor = anchor;
-            st.pos = pos;
-            posiciona(true);
-        }
-        return;
-    }
-    // esperando para abrir com as mesmas janelas: só atualiza onde (sem reiniciar a espera)
-    if !st.aberto && !st.quer.is_empty() && st.quer.iter().map(|w| w.0).eq(wins.iter().take(MAX_JANELAS).map(|w| w.0)) {
-        st.anchor = anchor;
-        st.pos = pos;
         return;
     }
     st.quer = wins.into_iter().take(MAX_JANELAS).collect();
@@ -157,54 +128,8 @@ pub fn solta() {
         }
     }
 }
-/// some num fade (a janela fica até a opacidade chegar a 0; aí esconde_ja)
+/// clique no Dock, arrasto, menu: fecha já
 pub fn esconde() {
-    let st = s();
-    if st.wnd.0.is_null() || !st.aberto || !unsafe { IsWindowVisible(st.wnd) }.as_bool() {
-        esconde_ja();
-        return;
-    }
-    st.quer.clear();
-    st.aberto = false;
-    st.hover = -1;
-    unsafe {
-        let _ = KillTimer(st.wnd, T_ABRE);
-        let _ = KillTimer(st.wnd, T_FECHA);
-        let _ = KillTimer(st.wnd, T_VIGIA);
-    }
-    fade_para(0.0);
-}
-fn agora_ms() -> u64 {
-    unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount64() }
-}
-fn fade_para(alvo: f32) {
-    let st = s();
-    st.alfa0 = st.alfa;
-    st.alvo = alvo;
-    st.fade_t0 = agora_ms();
-    unsafe {
-        SetTimer(st.wnd, T_FADE, 15, None);
-    }
-}
-/// a opacidade na janela e nas miniaturas; entrando, sobe de 6 pt abaixo do lugar
-fn aplica_alfa() {
-    let st = s();
-    let a = st.alfa.clamp(0.0, 1.0);
-    unsafe {
-        let _ = SetLayeredWindowAttributes(st.wnd, COLORREF(0), (a * 255.0).round() as u8, LWA_ALPHA);
-        for &t in &st.thumbs {
-            if t != 0 {
-                let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_OPACITY, opacity: (a * 255.0).round() as u8, ..Default::default() };
-                let _ = DwmUpdateThumbnailProperties(t, &p);
-            }
-        }
-    }
-    if st.alvo > 0.5 {
-        posiciona(true);
-    }
-}
-/// clique no Dock, arrasto, menu: fecha já, sem fade
-fn esconde_ja() {
     let st = s();
     st.quer.clear();
     if st.wnd.0.is_null() {
@@ -213,8 +138,6 @@ fn esconde_ja() {
     unsafe {
         let _ = KillTimer(st.wnd, T_ABRE);
         let _ = KillTimer(st.wnd, T_FECHA);
-        let _ = KillTimer(st.wnd, T_VIGIA);
-        let _ = KillTimer(st.wnd, T_FADE);
         for &t in &st.thumbs {
             let _ = DwmUnregisterThumbnail(t);
         }
@@ -226,11 +149,6 @@ fn esconde_ja() {
     st.aberto = false;
     st.hover = -1;
     st.rastreando = false;
-    st.alfa = 0.0;
-    st.alvo = 0.0;
-    unsafe {
-        let _ = KillTimer(st.wnd, T_FADE);
-    }
 }
 
 fn fonte() -> Option<IDWriteTextFormat> {
@@ -252,34 +170,6 @@ fn fonte() -> Option<IDWriteTextFormat> {
     st.tf.clone()
 }
 
-/// acima do ícone (Dock embaixo), centrada nele como a etiqueta do Mac, ou ao lado (Dock na esquerda/direita); dentro
-/// do monitor. `so_mover`: já aberta, só acompanha o ícone
-fn posiciona(so_mover: bool) {
-    let st = s();
-    let (ww, hh) = st.tam;
-    if ww <= 0 || hh <= 0 || st.wnd.0.is_null() {
-        return;
-    }
-    let k = st.sc;
-    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe {
-        let _ = GetMonitorInfoW(MonitorFromPoint(st.anchor, MONITOR_DEFAULTTONEAREST), &mut mi);
-    }
-    let area = mi.rcMonitor;
-    let (mut x, mut y) = match st.pos {
-        1 => (st.anchor.x + (6.0 * k) as i32, st.anchor.y - hh / 2),
-        2 => (st.anchor.x - ww - (6.0 * k) as i32, st.anchor.y - hh / 2),
-        _ => (st.anchor.x - ww / 2, st.anchor.y - hh - (6.0 * k) as i32),
-    };
-    x = x.clamp(area.left + 4, (area.right - ww - 4).max(area.left));
-    y = y.clamp(area.top + 4, (area.bottom - hh - 4).max(area.top));
-    if st.pos == 0 && st.alvo > 0.5 {
-        y += ((1.0 - st.alfa.clamp(0.0, 1.0)) * 6.0 * k).round() as i32; // entra subindo
-    }
-    unsafe {
-        let _ = SetWindowPos(st.wnd, HWND_TOPMOST, x, y, ww, hh, SWP_NOACTIVATE | if so_mover { SWP_NOSIZE } else { SET_WINDOW_POS_FLAGS(0) });
-    }
-}
 fn mostra() {
     let st = s();
     if st.quer.is_empty() {
@@ -317,12 +207,19 @@ fn mostra() {
             let x = pad + i * (bwi + gap);
             st.cells.push(RECT { left: x, top: pad, right: x + bwi, bottom: pad + bhi });
         }
-        st.tam = (ww, hh);
+        // acima do ícone (Dock embaixo) ou ao lado (Dock na esquerda/direita)
+        let (mut x, mut y) = match st.pos {
+            1 => (st.anchor.x + (6.0 * k) as i32, st.anchor.y - hh / 2),
+            2 => (st.anchor.x - ww - (6.0 * k) as i32, st.anchor.y - hh / 2),
+            _ => (st.anchor.x - ww / 2, st.anchor.y - hh - (6.0 * k) as i32),
+        };
+        x = x.clamp(area.left + 4, (area.right - ww - 4).max(area.left));
+        y = y.clamp(area.top + 4, (area.bottom - hh - 4).max(area.top));
         let escuro: u32 = ui::dark() as u32;
         let _ = DwmSetWindowAttribute(st.wnd, DWMWINDOWATTRIBUTE(20), &escuro as *const _ as *const _, 4);
         let vidro: u32 = 3; // acrílico (Windows 11 22H2+); antes disso o fundo pintado já basta
         let _ = DwmSetWindowAttribute(st.wnd, DWMWINDOWATTRIBUTE(38), &vidro as *const _ as *const _, 4);
-        posiciona(false);
+        let _ = SetWindowPos(st.wnd, HWND_TOPMOST, x, y, ww, hh, SWP_NOACTIVATE);
         if let Some(rt) = &st.rt {
             let _ = rt.Resize(&D2D_SIZE_U { width: ww as u32, height: hh as u32 });
         }
@@ -345,18 +242,7 @@ fn mostra() {
         st.wins = novas;
         st.hover = -1;
         st.aberto = true;
-        SetTimer(st.wnd, T_VIGIA, 250, None);
-        // já na tela (outro ícone, ou sumindo): só muda e volta a 1, sem piscar; nova: entra do 0
-        let visivel = IsWindowVisible(st.wnd).as_bool() && st.alfa > 0.01;
-        if !visivel {
-            st.alfa = 0.0;
-        }
-        st.alvo = 1.0;
-        aplica_alfa();
         let _ = ShowWindow(st.wnd, SW_SHOWNOACTIVATE);
-        if st.alfa < 0.999 {
-            fade_para(1.0);
-        }
         let _ = InvalidateRect(st.wnd, None, FALSE);
     }
     log!("dock: prévia de {} janela(s)", st.wins.len());
@@ -449,27 +335,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESU
             if w_.0 == T_ABRE {
                 let _ = KillTimer(h, T_ABRE);
                 mostra();
-            } else if w_.0 == T_FADE {
-                let u = ((agora_ms().saturating_sub(st.fade_t0)) as f32 / FADE_MS).min(1.0);
-                let e = 1.0 - (1.0 - u) * (1.0 - u); // desacelera no fim
-                st.alfa = st.alfa0 + (st.alvo - st.alfa0) * e;
-                aplica_alfa();
-                if u >= 1.0 {
-                    let _ = KillTimer(h, T_FADE);
-                    if st.alvo <= 0.0 {
-                        esconde_ja();
-                    }
-                }
-            } else if w_.0 == T_VIGIA {
-                let mut c = POINT::default();
-                let _ = GetCursorPos(&mut c);
-                let sob = WindowFromPoint(c);
-                let raiz = GetAncestor(sob, GA_ROOT);
-                let dock = crate::dock::hwnd();
-                if !ponteiro_dentro() && sob != dock && raiz != dock {
-                    log!("dock: prévia fechada (o ponteiro saiu sem aviso)");
-                    esconde();
-                }
             } else if w_.0 == T_FECHA {
                 let _ = KillTimer(h, T_FECHA);
                 if ponteiro_dentro() {

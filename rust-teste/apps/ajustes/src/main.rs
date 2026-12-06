@@ -215,7 +215,7 @@ struct App {
     barra_pega: f32,
     tile_bare: bool,
     foto: Option<(f32, f32)>,
-    _last_anim: u32,
+    last_anim: u32,
 }
 static A: Global<Option<App>> = Global::new(None);
 fn a() -> &'static mut App {
@@ -2126,19 +2126,12 @@ fn barra_geo(max_s: f32) -> (f32, f32, f32, f32) {
 /// medido ao desenhar, e a rolagem ficava além do fim, com o pé da janela vazio até rolar de novo: volta e redesenha
 fn prende_rolo() {
     let m = max_scroll();
-    if a().scroll <= m + 0.5 && a().scroll_target <= m + 0.5 {
+    if a().scroll <= m && a().scroll_target <= m {
         return;
     }
     a().scroll = a().scroll.min(m);
     a().scroll_target = a().scroll_target.min(m);
-    // o content_h é medido no desenho: se ele oscilar entre dois valores, prender e redesenhar a cada quadro piscava a
-    // janela (pedido de 02/12, "Ajustes piscando"). Um redesenho de correção a cada 250 ms no máximo
-    static ULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let agora = unsafe { GetTickCount() };
-    if agora.wrapping_sub(ULT.load(Ordering::Relaxed)) >= 250 {
-        ULT.store(agora, Ordering::Relaxed);
-        invalidate();
-    }
+    invalidate();
 }
 fn render(rt: &ID2D1RenderTarget) {
     render_pagina(rt);
@@ -3450,7 +3443,7 @@ fn main() {
         barra_pega: -1.0,
         tile_bare: false,
         foto: foto_dir.as_ref().map(|_| foto_size),
-        _last_anim: 0,
+        last_anim: 0,
     });
     a().dark = read_dark();
     if let Some(l) = SETTINGS.get().get("idioma").cloned() {

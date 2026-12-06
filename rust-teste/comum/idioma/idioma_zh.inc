@@ -453,4 +453,3 @@
 { L"Aperte o novo atalho…", L"请按新的快捷键…" },
 { L"Esc cancela", L"按 Esc 取消" },
 { L"Clique num atalho e aperte as teclas novas (Esc cancela). O atalho escolhido vale antes dos atalhos fixos do WacOS e dos apps.", L"点击一个快捷键并按下新的按键（按 Esc 取消）。所选快捷键优先于 WacOS 和应用的内置快捷键。" },
-{ L"Mostrar barra quando o Dock estiver oculto", L"程序坞隐藏时显示横条" },

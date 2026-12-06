@@ -147,9 +147,7 @@ fn atualiza_previa(hv: i32) {
         return;
     }
     let wins: Vec<(HWND, String)> = apps::list().get(it.app as usize).map(|a| a.wins.iter().map(|w| (w.hwnd, w.title.clone())).collect()).unwrap_or_default();
-    // centrada no ícone como está agora (ampliado e deslocado pela ampliação), logo acima dele
-    let topo = st.bg.top + pad_top() + st.tile - it.size.max(st.tile);
-    crate::previa::quer(wins, to_screen(it.cx, topo - 4.0), pos(), sc());
+    crate::previa::quer(wins, to_screen(it.cx, st.bg.top - 8.0), pos(), sc());
 }
 fn folder_name(p: &str) -> String {
     let n = p.rsplit(['\\', '/']).next().unwrap_or("");
@@ -233,8 +231,6 @@ struct D {
     /// ocultar=desligado (PR #187, issue #179): o Dock nunca aparece e não reserva espaço
     desligado: bool,
     smart: bool,
-    /// barrinha na borda com o Dock oculto (dock_barra_oculto)
-    barra_oculto: bool,
     covered: bool,
     cover_at: u32,
     back: HWND,
@@ -382,7 +378,6 @@ fn new_d() -> D {
         autohide: false,
     desligado: false,
         smart: false,
-        barra_oculto: true,
         covered: false,
         cover_at: 0,
         back: HWND::default(),
@@ -1762,49 +1757,17 @@ unsafe fn draw_calendar_date(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, 
     let m = w_ * 0.10;
     let b = w_ - 2.0 * m;
     let body = rf(iw.left + m, iw.top + m, iw.right - m, iw.bottom - m);
-    // pedido de 02/12/2026: com os ícones Escuros (ou Transparentes) do macOS 26/27 o calendário branco destoava no
-    // Dock. Escuro: corpo grafite e número claro, como o Calendário escuro do Mac; Transparente/Tingido: vidro claro
-    let estilo = ui::icon_style();
-    let (corpo, semana, numero) = match estilo.as_str() {
-        "escuro" => (col(0.11, 0.11, 0.12, 1.0), col(1.0, 0.27, 0.25, 1.0), col(0.96, 0.96, 0.97, 1.0)),
-        // opaco: o ícone de vidro do pacote traz a data fixa gravada e ela aparecia por baixo (foto de 02/12/2026).
-        // O cinza é o do corpo dos outros ícones de vidro: mais escuro no Tahoe, mais claro no Golden Gate
-        "transparente" | "tingido" => {
-            // o vidro dos vizinhos: quase preto no modo escuro, cinza médio no claro (fotos de 02/12/2026)
-            let g = match (ui::dark(), crate::liquid::golden()) {
-                (true, false) => 0.09,
-                (true, true) => 0.11,
-                (false, false) => 0.36,
-                (false, true) => 0.40,
-            };
-            (col(g, g, g + 0.02, 1.0), col(1.0, 1.0, 1.0, 0.80), col(1.0, 1.0, 1.0, 0.96))
-        }
-        _ => (col(1.0, 1.0, 1.0, 1.0), col(0.96, 0.23, 0.21, 1.0), col(0.16, 0.16, 0.17, 1.0)),
-    };
-    br.SetColor(&corpo);
-    let rrb = comum::rr(body, b * 0.225, b * 0.225);
-    rt.FillRoundedRectangle(&rrb, br);
-    if estilo == "transparente" || estilo == "tingido" {
-        // a peça de vidro dos outros ícones Transparentes: brilho de cima para baixo e a borda clara (mais forte em cima)
-        let (top, bot) = (pt(body.left, body.top), pt(body.left, body.bottom));
-        if let Some(g) = gradient(rt, top, bot, &[(0.0, col(1.0, 1.0, 1.0, 0.16)), (0.45, col(1.0, 1.0, 1.0, 0.04)), (1.0, col(1.0, 1.0, 1.0, 0.0))]) {
-            rt.FillRoundedRectangle(&rrb, &g);
-        }
-        let k = if ui::dark() { 0.45 } else { 1.0 }; // no escuro a borda dos vizinhos é bem discreta
-        if let Some(g) = gradient(rt, top, bot, &[(0.0, col(1.0, 1.0, 1.0, 0.55 * k)), (0.5, col(1.0, 1.0, 1.0, 0.14 * k)), (1.0, col(1.0, 1.0, 1.0, 0.30 * k))]) {
-            let rim = comum::rr(rf(body.left + 0.5, body.top + 0.5, body.right - 0.5, body.bottom - 0.5), b * 0.225 - 0.5, b * 0.225 - 0.5);
-            rt.DrawRoundedRectangle(&rim, &g, (b * 0.012).max(1.0), None);
-        }
-    }
+    br.SetColor(&col(1.0, 1.0, 1.0, 1.0));
+    rt.FillRoundedRectangle(&comum::rr(body, b * 0.225, b * 0.225), br);
     let mut antes = Default::default();
     rt.GetTransform(&mut antes);
     let k = b / 100.0;
     let t = comum::windows::Foundation::Numerics::Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: body.left, M32: body.top };
     rt.SetTransform(&(t * antes));
     TF.with(|(tf_dia, tf_sem)| {
-        br.SetColor(&semana);
+        br.SetColor(&col(0.96, 0.23, 0.21, 1.0));
         rt.DrawText(&w_str(&sem), tf_sem, &rf(0.0, 8.0, 100.0, 30.0), br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
-        br.SetColor(&numero);
+        br.SetColor(&col(0.16, 0.16, 0.17, 1.0));
         rt.DrawText(&w_str(&dia), tf_dia, &rf(0.0, 22.0, 100.0, 96.0), br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
     });
     rt.SetTransform(&antes);
@@ -1955,14 +1918,6 @@ fn paint_v() {
         }
         want = RECT { left: (a.left * k).floor() as i32, top: (a.top * k).floor() as i32, right: (a.right * k).ceil() as i32, bottom: (a.bottom * k).ceil() as i32 };
     }
-    if let Some(p) = barra_rect() {
-        // a barrinha também é desenhada (e recebe o mouse, que já mostra o Dock)
-        let pw_ = rect_to_win(p);
-        want.left = want.left.min((pw_.left * k).floor() as i32 - 1);
-        want.top = want.top.min((pw_.top * k).floor() as i32 - 1);
-        want.right = want.right.max((pw_.right * k).ceil() as i32 + 1);
-        want.bottom = want.bottom.max((pw_.bottom * k).ceil() as i32 + 1);
-    }
     want.left = want.left.max(0);
     want.right = want.right.min(w);
     want.top = want.top.max(0);
@@ -2012,17 +1967,6 @@ fn paint_v() {
     paint_back();
     update_thumbs(st.bg.top + pad_top() + st.tile);
 }
-/// a barrinha da borda com o Dock oculto (ocultar automático ou inteligente): 1/3 da tela, centrada, a 4 pt da borda,
-/// cinza clara translúcida; some enquanto o Dock aparece. Em coordenadas do Dock (de lado, vira vertical sozinha)
-fn barra_rect() -> Option<RectF> {
-    let st = d();
-    if !st.autohide || !st.barra_oculto || st.desligado || st.reveal > 0.98 {
-        return None;
-    }
-    let (ax, h) = (axis_len(), win_h());
-    let (bw, bh) = ((ax / 3.0).max(80.0), 5.0);
-    Some(rf((ax - bw) / 2.0, h - 4.0 - bh, (ax + bw) / 2.0, h - 4.0))
-}
 #[allow(unused_assignments)]
 unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
     let st = d();
@@ -2030,15 +1974,6 @@ unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
     rt.GetTransform(&mut base);
     let dock_t = mat::mul(&dock_matrix(), &base);
     rt.SetTransform(&dock_t);
-    if let Some(p) = barra_rect() {
-        // a barrinha some conforme o Dock aparece
-        let a = (1.0 - st.reveal).clamp(0.0, 1.0);
-        if let Ok(b) = rt.CreateSolidColorBrush(&col(0.86, 0.86, 0.88, 0.55 * a), None) {
-            rt.FillRoundedRectangle(&comum::rr(p, 2.5, 2.5), &b);
-            b.SetColor(&col(0.0, 0.0, 0.0, 0.12 * a));
-            rt.DrawRoundedRectangle(&comum::rr(p, 2.5, 2.5), &b, 0.5, None);
-        }
-    }
     let dark = ui::dark();
     let Ok(br) = rt.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 0.004), None) else { return };
     let rad = dock_radius();
@@ -3287,9 +3222,6 @@ unsafe fn icons_proc_v(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if st.items.iter().any(|it| it.kind == Kind::MinWin && it.leaving && slot_factor(it) <= 0.001) {
                 build_items();
             }
-            if st.hover >= 0 && !st.dragging && st.press < 0 && crate::previa::ligado() {
-                atualiza_previa(st.hover); // a prévia acompanha o ícone enquanto a ampliação o move
-            }
             let an = animating();
             paint();
             if !an && !st.autohide {
@@ -3396,7 +3328,6 @@ fn read_settings() {
     st.autohide = oc == "1" || oc == "inteligente";
     st.desligado = oc == "desligado";
     st.smart = oc == "inteligente";
-    st.barra_oculto = shell::setting("dock_barra_oculto", "1") == "1";
     st.tile = st.tile.clamp(16.0, 128.0);
     st.tile_want = st.tile;
     st.large = st.large.clamp(st.tile, 256.0);
@@ -3787,9 +3718,6 @@ fn raise_v() {
 pub fn foto(tela: RECT, escala: f32, mouse_no_app: Option<usize>) {
     d().foto = Some((tela, escala));
     read_settings();
-    if d().autohide && mouse_no_app.is_none() {
-        d().reveal = 0.0; // ocultar ligado: a foto mostra o Dock escondido (e a barrinha da borda)
-    }
     d().tf_label = Some(ui::format(13.0, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER));
     build_items();
     layout();

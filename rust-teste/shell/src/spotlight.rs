@@ -57,30 +57,10 @@ const GG_BAR_W: f32 = 520.0;
 const LEO_ROW: f32 = 20.0;
 const LEO_COL: f32 = 112.0;
 const APP_CELL_H: f32 = 92.0;
-const APP_ICON: f32 = 48.0;
-const APP_ICON_TOP: f32 = 4.0;
-const APP_NAME_TOP: f32 = 56.0;
+const APP_ICON: f32 = 77.0;
 const APP_COLS: f32 = 7.0;
-/// estilo do Spotlight (Ajustes > Spotlight > Estilo do Spotlight): tema (segue o global), Sequoia, Tahoe ou Golden Gate
-#[derive(Clone, Copy, PartialEq)]
-enum SpotStyle {
-    Theme,
-    Sequoia,
-    Tahoe,
-    Golden,
-}
-fn spot_golden() -> bool {
-    s().spot_style == SpotStyle::Golden || (s().spot_style == SpotStyle::Theme && liquid::golden())
-}
-fn spot_liquid() -> bool {
-    s().spot_style == SpotStyle::Tahoe || spot_golden() || (s().spot_style == SpotStyle::Theme && liquid::on())
-}
-fn spot_tahoe() -> bool {
-    spot_liquid() && !spot_golden()
-}
-fn spot_leopard() -> bool {
-    s().spot_style == SpotStyle::Theme && liquid::leopard()
-}
+const APP_ICON_TOP: f32 = 1.0;
+const APP_NAME_TOP: f32 = 76.0;
 const WM_SP_FILES: u32 = WM_APP + 60;
 const WM_SP_ICON: u32 = WM_APP + 61;
 const WM_SP_APPS: u32 = WM_APP + 62;
@@ -340,11 +320,6 @@ struct S {
     win_h: f32,
     circ_gap: f32,
     gg_gap: f32,
-    /// estilo do Spotlight (spotlight_estilo) e o tamanho dos ícones do Apps (launchpad_icones)
-    spot_style: SpotStyle,
-    app_icon: f32,
-    app_icon_top: f32,
-    app_name_top: f32,
     h: f32,
     sel_top: f32,
     sel_bot: f32,
@@ -420,10 +395,6 @@ fn s() -> &'static mut S {
         win_h: 60.0 + 1.0 + MAX_LIST_H,
         circ_gap: 12.0,
         gg_gap: 0.0,
-        spot_style: SpotStyle::Theme,
-        app_icon: 77.0,
-        app_icon_top: 1.0,
-        app_name_top: 76.0,
         h: 60.0,
         sel_top: -1.0,
         sel_bot: -1.0,
@@ -503,14 +474,7 @@ fn tf(i: usize) -> IDWriteTextFormat {
 }
 fn metricas() {
     let st = s();
-    // spotlight_estilo: tema (padrão), sequoia, tahoe ou golden
-    st.spot_style = match shell::setting("spotlight_estilo", "tema").as_str() {
-        "sequoia" => SpotStyle::Sequoia,
-        "tahoe" => SpotStyle::Tahoe,
-        "golden" => SpotStyle::Golden,
-        _ => SpotStyle::Theme,
-    };
-    let t = spot_liquid();
+    let t = liquid::on();
     st.w = if t {
         if st.mode == 1 {
             764.0
@@ -524,18 +488,13 @@ fn metricas() {
     st.card_h = if t { 57.0 } else { 66.0 };
     st.circ_gap = if t { 8.0 } else { 12.0 };
     st.gg_gap = 0.0;
-    if t && spot_golden() {
+    if t && liquid::golden() {
         st.w = if st.mode == 1 { 842.0 } else { GG_BAR_W };
         st.field_h = 85.0;
         st.card_h = 63.5;
         st.gg_gap = 11.0;
     }
-    // o tamanho dos ícones do Apps segue o do Launchpad (launchpad_icones)
-    let icon_scale = shell::setting("launchpad_icones", "1").replace(',', ".").parse::<f32>().unwrap_or(1.0).clamp(0.6, 1.0);
-    st.app_icon = 77.0 * icon_scale;
-    st.app_icon_top = 1.0 + (77.0 - st.app_icon) / 2.0;
-    st.app_name_top = 76.0;
-    if spot_leopard() {
+    if liquid::leopard() {
         st.w = 380.0;
         st.field_h = 34.0;
         st.card_h = 20.0;
@@ -1567,40 +1526,16 @@ fn fetch_suggestions(gen: i32, q: String) {
 }
 // ---- Tahoe: painel de cada modo (Aplicativos, Arquivos, Ações) e os filtros
 fn mode_panel() -> bool {
-    let st = s();
-    (spot_liquid() || (st.spot_style == SpotStyle::Sequoia && st.mode == 1)) && (1..=3).contains(&st.mode)
-}
-/// Golden Gate no modo Aplicativos sem busca: sem a barra de busca, só a barra de ferramentas (título + "…")
-fn golden_apps_header() -> bool {
-    let st = s();
-    !spot_golden() || st.mode != 1 || !st.query.is_empty()
-}
-fn golden_panel_top() -> f32 {
-    if golden_apps_header() {
-        s().field_h + s().gg_gap
-    } else {
-        0.0
-    }
-}
-fn golden_apps_toolbar_h() -> f32 {
-    let st = s();
-    if spot_golden() && st.mode == 1 && st.query.is_empty() {
-        48.0
-    } else {
-        0.0
-    }
-}
-fn golden_content_top() -> f32 {
-    golden_panel_top() + golden_apps_toolbar_h()
+    liquid::on() && (1..=3).contains(&s().mode)
 }
 fn chips() -> Vec<String> {
     let st = s();
-    if !spot_liquid() {
+    if !liquid::on() {
         return Vec::new();
     }
     if st.mode == 1 {
         (1..launchpad::category_count()).map(launchpad::category_name).collect()
-    } else if st.mode == 2 || (st.mode == 0 && spot_golden()) {
+    } else if st.mode == 2 || (st.mode == 0 && liquid::golden()) {
         ["Documentos", "Pastas", "Imagens", "Músicas e Filmes", "Outros"].iter().map(|x| tr(x)).collect()
     } else {
         Vec::new()
@@ -1608,23 +1543,23 @@ fn chips() -> Vec<String> {
 }
 fn has_chips() -> bool {
     let st = s();
-    (mode_panel() && spot_liquid() && st.mode != 3) || (spot_golden() && st.mode == 0 && !st.query.is_empty())
+    (mode_panel() && st.mode != 3) || (liquid::golden() && st.mode == 0 && !st.query.is_empty())
 }
 /// macOS 27: com fichas, a lista começa 6 abaixo delas
 fn list_top() -> f32 {
     let st = s();
-    if spot_leopard() {
+    if liquid::leopard() {
         return st.field_h + 1.0;
     }
-    if spot_golden() && has_chips() {
-        golden_content_top() + 52.0
+    if liquid::golden() && has_chips() {
+        st.field_h + st.gg_gap + 52.0
     } else {
         st.field_h + 1.0 + st.gg_gap + if has_chips() { CHIPS_H } else { 0.0 }
     }
 }
 fn chip_allows(k: Kind, name: &str) -> bool {
     let st = s();
-    let gg_all = spot_golden() && st.mode == 0;
+    let gg_all = liquid::golden() && st.mode == 0;
     if st.chip == 0 || (!mode_panel() && !gg_all) {
         return true;
     }
@@ -1743,7 +1678,7 @@ fn build_mode() {
                 v.sort_by_key(|r| rank.get(&r.name).copied().unwrap_or(1 << 30));
             }
             // macOS 27 (Apps.png): a primeira fileira são os 7 mais usados, separada por uma linha fina
-            if spot_golden() && !st.apps_list && st.chip == 0 && v.len() > 14 {
+            if liquid::golden() && !st.apps_list && st.chip == 0 && v.len() > 14 {
                 let mut top = v.clone();
                 top.sort_by(|a, b| b.score.cmp(&a.score));
                 for r in top.into_iter().take(7) {
@@ -1951,7 +1886,7 @@ fn rebuild() {
         groups.push((tr("Sugestões do Google"), web));
     }
     // macOS 27: uma lista só, sem cabeçalhos, sem o cartão do melhor resultado e sem miniaturas
-    let flat = spot_golden();
+    let flat = liquid::golden();
     for (g, (head, list)) in groups.into_iter().enumerate() {
         let card = top.is_some() && g == 0 && !flat;
         let tiles = !flat && head == section(Kind::Image);
@@ -1996,7 +1931,7 @@ fn layout() -> f32 {
         }
         return y + 4.0;
     }
-    let gg = spot_golden();
+    let gg = liquid::golden();
     let mut y = if gg {
         if st.mode == 1 {
             17.5
@@ -2074,28 +2009,17 @@ fn layout() -> f32 {
 }
 fn panel_h() -> f32 {
     let st = s();
-    let header = if spot_golden() {
-        if golden_apps_header() {
-            st.field_h
-        } else {
-            golden_apps_toolbar_h()
-        }
-    } else {
-        st.field_h
-    };
     if st.rows.is_empty() && !has_chips() {
-        return header;
+        return st.field_h;
     }
     let lt = list_top();
-    lt + (MAX_LIST_H - (lt - header - 1.0)).min(layout())
+    lt + (MAX_LIST_H - (lt - st.field_h - 1.0)).min(layout())
 }
 fn sc() -> f32 {
     if s().foto.is_some() {
         return ui::foto_scale();
     }
-    // spotlight_escala (70..130, padrão 100): o tamanho inteiro do Spotlight
-    let size = shell::setting("spotlight_escala", "100").replace(',', ".").parse::<f32>().unwrap_or(100.0).clamp(70.0, 130.0) / 100.0;
-    ui::scale(s().wnd) * size
+    ui::scale(s().wnd)
 }
 #[derive(Clone, Copy)]
 struct Pal {
@@ -2111,7 +2035,7 @@ struct Pal {
 fn colors() -> Pal {
     let p = |a: [Cor; 8]| Pal { tint: a[0], text: a[1], text2: a[2], sep: a[3], sel: a[4], hi: a[5], card: a[6], place: a[7] };
     // macOS 27: sempre escuro e esfumado, com texto branco, também no modo claro
-    if spot_golden() {
+    if liquid::golden() {
         return p([col(0.09, 0.07, 0.06, 0.42), col(1.0, 1.0, 1.0, 0.95), col(1.0, 1.0, 1.0, 0.55), col(1.0, 1.0, 1.0, 0.10), col(0.04, 0.45, 0.96, 1.0), col(1.0, 1.0, 1.0, 0.14), col(1.0, 1.0, 1.0, 0.08), col(1.0, 1.0, 1.0, 0.50)]);
     }
     if ui::dark() {
@@ -2308,7 +2232,7 @@ fn mode_name(m: i32) -> String {
         1 => tr("Aplicativos"),
         2 => tr("Arquivos"),
         3 => tr("Ações"),
-        _ if spot_golden() => tr("Pesquisar ou Perguntar"),
+        _ if liquid::golden() => tr("Pesquisar ou Perguntar"),
         _ => tr("Busca do Spotlight"),
     }
 }
@@ -2478,7 +2402,7 @@ fn tinta_gg() -> Cor {
     col(0.09, 0.07, 0.06, a)
 }
 fn tahoe_tint() -> Cor {
-    let gg = spot_golden();
+    let gg = liquid::golden();
     if gg {
         tinta_gg()
     } else if !liquid::on() {
@@ -2551,7 +2475,7 @@ pub fn paint() {
             pcs.push(backdrop::Piece { r: rf(0.0, 0.0, cw * k, h * k), radius: spot_r(h).min(h / 2.0) * k, ..Default::default() });
         }
         backdrop::set_pieces(st.back, st.w * k, h * k, &pcs, tint, 10.0);
-    } else if spot_golden() && real {
+    } else if liquid::golden() && real {
         let fpw = st.w.min(GG_BAR_W);
         let fx = (st.w - fpw) / 2.0;
         let mut pcs = vec![backdrop::Piece { r: rf(fx * k, 0.0, (fx + fpw) * k, st.field_h * k), radius: st.field_h / 2.0 * k, ..Default::default() }];
@@ -2575,7 +2499,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, in_glass: bool, fade: f32, scale: f3
     let Ok(br) = dc.CreateSolidColorBrush(&p.text, None) else { return };
     let (w_, fh) = (st.w, st.field_h);
     let h = st.h;
-    let gg = spot_golden();
+    let gg = liquid::golden();
     let tint = tahoe_tint();
     let mut base = Matrix3x2::default();
     dc.GetTransform(&mut base);
@@ -3104,13 +3028,7 @@ fn place_rect() -> RECT {
                 y = (wk.top + folga).max(wk.bottom - folga - hpx);
             }
         }
-        // spotlight_pos_x/spotlight_pos_y (-30..30, padrão 0): desvia o painel do local calculado
-        let ox = shell::setting("spotlight_pos_x", "0").replace(',', ".").parse::<i32>().unwrap_or(0).clamp(-30, 30);
-        let oy = shell::setting("spotlight_pos_y", "0").replace(',', ".").parse::<i32>().unwrap_or(0).clamp(-30, 30);
-        let (ox, oy) = ((ox as f32 * k) as i32, (oy as f32 * k) as i32);
-        let x2 = (x + ox).clamp(m.left, m.right - wpx).max(m.left);
-        let y2 = (y + oy).clamp(m.top, m.bottom - hpx).max(m.top);
-        RECT { left: x2, top: y2, right: x2 + wpx, bottom: y2 + hpx }
+        RECT { left: x, top: y, right: x + wpx, bottom: y + hpx }
     }
 }
 /// Golden Gate: o texto é sempre branco; sobre uma janela branca a tinta escura fica mais forte (issue #26)
@@ -3206,7 +3124,7 @@ fn step() -> bool {
     moving |= now - st.list_in < 260.0;
     let target_h = panel_h();
     let list_h = (target_h - list_top()).max(0.0);
-    if spot_golden() {
+    if liquid::golden() {
         // macOS 27: o painel não cresce; aparece do tamanho final, esmaecido, em ~140 ms
         if st.h <= fh + 1.5 && target_h > fh + 1.5 {
             st.panel_in_at = now + if now - st.open_at < 100.0 { 110.0 } else { 0.0 };
@@ -3801,14 +3719,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, mut l: LPARAM) -> LR
                     if !fg.0.is_null() {
                         GetWindowThreadProcessId(fg, Some(&mut pid));
                     }
-                    // o Iniciar/Pesquisa do Windows na frente (um Win que o gancho não viu): fecha os dois na hora
-                    let exe = if pid != 0 { crate::apps::exe_of_pid(pid).to_lowercase() } else { String::new() };
-                    if exe.ends_with("startmenuexperiencehost.exe") || exe.ends_with("searchhost.exe") {
-                        log!("spotlight: o Iniciar/Pesquisa do Windows abriu por cima do Spotlight; fechando os dois");
-                        fecha_iniciar_windows();
-                        close(false);
-                        return LRESULT(0);
-                    }
                     if !fg.0.is_null() && fg != h && pid != 0 && pid != GetCurrentProcessId() && !st.file_drag && anim::now() - st.open_at > 1500.0 {
                         log!("spotlight: outra janela na frente ({}) sem tirar o foco, fechando", shell::class_name(fg));
                         close(false);
@@ -3865,10 +3775,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, mut l: LPARAM) -> LR
         WM_KEYDOWN => {
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
             let vk = w.0 as u16;
-            if shell::win_no_painel(vk) {
-                close(false); // a tecla Windows com o Spotlight aberto: fecha (o Iniciar não abre)
-                return LRESULT(0);
-            }
             match VIRTUAL_KEY(vk) {
                 VK_ESCAPE => {
                     if st.edit {
@@ -4283,18 +4189,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, mut l: LPARAM) -> LR
                     to = GetForegroundWindow();
                 }
                 let cls = shell::class_name(to);
-                // pedido de 02/12/2026 (bug da 2ª tecla Win): com o Spotlight aberto, um Win que o gancho do teclado não
-                // viu (o Windows às vezes tira o gancho) abre o Iniciar/Pesquisa do Windows. Quem apertou Win queria fechar
-                // o nosso: fecha o do Windows (Esc) e o nosso, em vez de pegar o foco de volta
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(to, Some(&mut pid));
-                let exe = crate::apps::exe_of_pid(pid).to_lowercase();
-                if st.open && (exe.ends_with("startmenuexperiencehost.exe") || exe.ends_with("searchhost.exe")) {
-                    log!("spotlight: o Win foi ao Windows ({}) com o Spotlight aberto; fechando os dois", exe.rsplit('\\').next().unwrap_or(""));
-                    fecha_iniciar_windows();
-                    close(false);
-                    return LRESULT(0);
-                }
                 if st.open && !clicked && anim::now() - st.open_at < 1500.0 && st.regrabs < 3 {
                     st.regrabs += 1;
                     log!("spotlight: o Windows tirou o foco ({cls}) {:.0} ms depois de abrir; pegando de volta", anim::now() - st.open_at);
@@ -4311,37 +4205,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, mut l: LPARAM) -> LR
         _ => {}
     }
     DefWindowProcW(h, m, w, l)
-}
-/// fecha o Iniciar/Pesquisa do Windows que um Win não visto pelo gancho abriu por cima do nosso painel: Esc enquanto ele
-/// estiver na frente (o 1º Esc às vezes chega antes de ele aceitar teclas), por até ~1,5 s
-pub fn fecha_iniciar_windows() {
-    std::thread::spawn(|| unsafe {
-        let do_windows = || {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-            let exe = crate::apps::exe_of_pid(pid).to_lowercase();
-            exe.ends_with("startmenuexperiencehost.exe") || exe.ends_with("searchhost.exe")
-        };
-        let mut fora = 0;
-        for _ in 0..15 {
-            if do_windows() {
-                fora = 0;
-                let mut e = [INPUT::default(), INPUT::default()];
-                for (i, x) in e.iter_mut().enumerate() {
-                    x.r#type = INPUT_KEYBOARD;
-                    x.Anonymous.ki = KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: if i == 1 { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() };
-                }
-                SendInput(&e, std::mem::size_of::<INPUT>() as i32);
-                std::thread::sleep(std::time::Duration::from_millis(250));
-            } else {
-                fora += 1;
-                if fora >= 4 {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }
-    });
 }
 unsafe extern "system" fn back_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_MOUSEACTIVATE {
@@ -4382,11 +4245,11 @@ pub fn lugar() -> RECT {
 }
 /// o campo do modo de busca (o Apps é mais largo, mas o campo não)
 pub fn largura_campo() -> f32 {
-    if spot_leopard() {
+    if liquid::leopard() {
         560.0
-    } else if !spot_liquid() {
+    } else if !liquid::on() {
         720.0
-    } else if spot_golden() {
+    } else if liquid::golden() {
         GG_BAR_W
     } else {
         640.0
@@ -4503,7 +4366,7 @@ fn open_with(mode: i32) {
         st.h = st.field_h;
         st.scroll_now = 0.0;
     }
-    if !st.visible && spot_golden() && st.foto.is_none() {
+    if !st.visible && liquid::golden() && st.foto.is_none() {
         mede_fundo();
         log!("spotlight: fundo atrás do painel {:.2} (tinta {:.0} %)", st.fundo_lum, tinta_gg().a * 100.0);
     }

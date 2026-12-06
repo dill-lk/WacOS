@@ -80,31 +80,6 @@ fn s() -> &'static mut S {
 }
 
 /// jogos, launchers, anti-cheat e partes do próprio Windows: nunca recebem a DLL
-/// pedido de 02/12/2026: programas que o WacOS não toca em NADA (barra do Mac, sombra, gênio, encaixe, limites da tela).
-/// O Painel de Controle NVIDIA ficava com a lista da esquerda preta
-const FORA_DE_TUDO: &[&str] = &["nvcplui.exe", "nvidia app.exe"];
-pub fn fora_de_tudo(h: HWND) -> bool {
-    unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == 0 {
-            return false;
-        }
-        // sem crate::apps: este arquivo também entra no WacOSTitleBars
-        use comum::windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-        let Ok(ph) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-        let mut buf = [0u16; 260];
-        let mut n = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(ph, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
-        let _ = CloseHandle(ph);
-        if !ok {
-            return false;
-        }
-        let exe = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
-        let nome = exe.rsplit('\\').next().unwrap_or("");
-        FORA_DE_TUDO.contains(&nome)
-    }
-}
 const EXCLUDED_EXE: &[&str] = &[
     // apps Qt e de jogo cuja janela a DLL quebra (PRs #224 e #225, 28/11/2026): Premiere Pro (issue #219: atalhos e o
     // fechar da barra paravam), VLC (issue #220: barra quebrada, duplo clique sem tela cheia), GeForce NOW (issues #195 e

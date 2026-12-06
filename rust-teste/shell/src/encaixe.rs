@@ -310,9 +310,6 @@ fn candidate(h: HWND) -> bool {
         if h.0.is_null() || GetAncestor(h, GA_ROOT) != h || shell::nossa(h) || apps::is_shell_window(h) {
             return false;
         }
-        if crate::janelas::fora_de_tudo(h) {
-            return false; // pedido de 02/12/2026: o WacOS não toca nesses programas
-        }
         let st = GetWindowLongW(h, GWL_STYLE) as u32;
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
         st & WS_THICKFRAME.0 != 0 && st & WS_CHILD.0 == 0 && ex & WS_EX_NOACTIVATE.0 == 0

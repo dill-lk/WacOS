@@ -578,9 +578,9 @@ namespace notarapida {  // canto inferior direito da tela abre a Nota Rápida (n
 void Create(HINSTANCE hi);
 }
 
-namespace bloqueio {  // tela de bloqueio do Sequoia (bloqueio.cpp); `bloqueio=0` em ajustes.txt usa a do Windows
-void Create(HINSTANCE hi);
-void Lock();                              // Win+L, menu da Apple → Bloquear Tela
+namespace bloqueio {  // protótipo de teste (bloqueio.cpp); o Shell normal sempre usa o bloqueio do Windows
+void Create(HINSTANCE hi);                 // inicializa só para --testar-bloqueio
+void Lock();                              // no Shell normal, encaminha para LockWorkStation
 bool Active();                            // travada agora (o gancho do teclado barra Alt+Tab, Win...)
 void Fallback();                          // o Shell vai sair/caiu: se travada, bloqueia o Windows de verdade
 void Stop();                              // Shell saindo: apaga a política do Win+L, dispensa o vigia

@@ -288,4 +288,3 @@
 { L"Aperte o novo atalho…", L"Pulsa el nuevo atajo…" },
 { L"Esc cancela", L"Esc cancela" },
 { L"Clique num atalho e aperte as teclas novas (Esc cancela). O atalho escolhido vale antes dos atalhos fixos do WacOS e dos apps.", L"Haz clic en un atajo y pulsa las teclas nuevas (Esc cancela). El atajo elegido tiene prioridad sobre los atajos de WacOS y de las apps." },
-{ L"Mostrar barra quando o Dock estiver oculto", L"Mostrar una barra cuando el Dock esté oculto" },

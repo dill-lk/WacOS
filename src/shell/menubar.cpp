@@ -35,9 +35,11 @@ static const wchar_t* IconePC() { return shell::Setting(L"sobre_mac", L"pc") == 
 #include "../comum/jogos.h"
 
 static bool Desligada();       // barra_desligada (issue #179; mais abaixo)
+static bool Ocultar();
 static bool g_desligouBarra;   // a barra foi escondida pelo barra_desligada (BarraVolta só devolve nesse caso)
 static void BarraVolta();      // a opção foi desligada: a barra volta (mais abaixo)
 static void TiqueOcultar();  // ocultar a barra automaticamente (mais abaixo, fora do namespace)
+static bool g_revelada;
 namespace {
 
 const float BAR_PT_SEQUOIA = 26;  // altura da barra (telas sem entalhe; um pouco maior que os 24 pt do Mac, para telas grandes)
@@ -1473,6 +1475,43 @@ bool LeTopoDoArquivo(bool fallback, float rgb[3]) {
     return lastDark;
 }
 
+struct RevealWallpaper {
+    void* key = nullptr;
+    int w = 0, h = 0;
+    ID2D1Bitmap* bitmap = nullptr;
+};
+RevealWallpaper g_revealWallpaper;
+
+bool DrawRevealWallpaper(ID2D1RenderTarget* dc, HWND bar, float W, float H) {
+    if (bar != g_bar || !Ocultar() || !g_revelada) return false;
+    static bool warned;
+    void* key = g_revealWallpaper.key;
+    int w = g_revealWallpaper.w, h = g_revealWallpaper.h;
+    RECT screen{};
+    std::vector<BYTE> pixels;
+    if (!mesa::Papel(key, w, h, screen, pixels)) {
+        if (!warned) { warned = true; Log(L"barra de menus: não foi possível carregar o papel de parede para a revelação automática"); }
+        return false;
+    }
+    if (!g_revealWallpaper.bitmap || key != g_revealWallpaper.key || w != g_revealWallpaper.w || h != g_revealWallpaper.h) {
+        ID2D1Bitmap* bitmap = pixels.empty() ? nullptr : ui::Bitmap(dc, w, h, pixels);
+        if (!bitmap) return false;
+        if (g_revealWallpaper.bitmap) g_revealWallpaper.bitmap->Release();
+        g_revealWallpaper = { key, w, h, bitmap };
+    }
+    RECT r{};
+    if (!GetWindowRect(bar, &r)) return false;
+    float left = (float)std::max<LONG>(0, r.left - screen.left);
+    float top = (float)std::max<LONG>(0, r.top - screen.top);
+    float right = (float)std::min<LONG>(w, r.right - screen.left);
+    float bottom = (float)std::min<LONG>(h, r.bottom - screen.top);
+    if (right <= left || bottom <= top) return false;
+    D2D1_RECT_F src = D2D1::RectF(left, top, right, bottom);
+    dc->DrawBitmap(g_revealWallpaper.bitmap, D2D1::RectF(0, 0, W, H), 1,
+                   D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
+    return true;
+}
+
 void Render() {
     if (!g_bar) return;
     HWND bar = Cur();
@@ -1485,7 +1524,8 @@ void Render() {
     bool dark = ui::Dark();
     // sem fundo, ou no Tahoe (o vidro da barra é tão leve que o papel de parede aparece quase inteiro):
     // a cor do texto e dos ícones segue o papel de parede atrás
-    const bool bgOn0 = BarBackground();
+    const bool wallpaperReveal = DrawRevealWallpaper(rt, bar, W, H);
+    const bool bgOn0 = BarBackground() && !wallpaperReveal;
     if (!bgOn0 || liquid::On()) dark = WallpaperTopDark(dark);
     const bool leo = liquid::Leopard();
     // Leopard: Lucida Grande 14 px no Mac; no Windows, a Lucida Sans Unicode (o mesmo desenho de origem)
@@ -1500,7 +1540,7 @@ void Render() {
     // (a "vibrancy" do Mac) e em papel de parede azul o texto e os ícones ficavam ciano.
     if (liquid::On() && !bgOn0) fgc = dark ? D2D1::ColorF(1, 1, 1, 0.96f) : D2D1::ColorF(0, 0, 0, 0.90f);
     ID2D1SolidColorBrush* br = nullptr;
-    bool liquid = backdrop::Liquid(), bgOn = BarBackground();
+    bool liquid = backdrop::Liquid(), bgOn = BarBackground() && !wallpaperReveal;
     D2D1_COLOR_F veil = dark ? D2D1::ColorF(0.06f, 0.06f, 0.07f, 0.18f) : D2D1::ColorF(1, 1, 1, 0.26f);
     if (liquid) veil.a = backdrop::Current().tinted ? veil.a : veil.a * 0.35f;
     if (!bgOn || leo) veil.a = 0;  // sem fundo (Tahoe): só o papel de parede atrás; Leopard: o degradê do Render é o fundo todo
@@ -2654,10 +2694,8 @@ static bool g_fsRevela;
 // Ocultar e mostrar automaticamente (barra_ocultar=1, Ajustes > Central de Controle, como no Mac; issue #40): a barra não
 // reserva o topo (as janelas maximizadas vão até em cima) e só aparece com o ponteiro encostado no topo da tela; some
 // quando ele sai dela (e não há menu dela aberto). Com a barra na linha do Dock não vale.
-static bool g_revelada;
 // Barra de menus desligada (barra_desligada=1, issue #179): nunca aparece e não reserva o topo
 static bool Desligada() { return shell::Setting(L"barra_desligada", L"0") == L"1"; }
-static bool Ocultar();
 static void BarraVolta() {
     // opção desligada de novo: a barra volta. Só quando foi ela que escondeu (a barra também some por outros motivos,
     // como a tela cheia e o ocultar automático, e esses cuidam da volta)
@@ -2684,7 +2722,10 @@ static void Revela(bool on) {
         bool hide = Escondida(b, MonitorFromWindow(b, MONITOR_DEFAULTTONEAREST));
         if (hide == !IsWindowVisible(b)) continue;
         ShowWindow(b, hide ? SW_HIDE : SW_SHOWNOACTIVATE);
-        if (!hide) SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!hide) {
+            SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            InvalidateRect(b, nullptr, FALSE);
+        }
     }
     shell::DevolveAlheias(alheias);
 }

@@ -228,9 +228,6 @@ fn eligible(h: HWND) -> bool {
         if apps::is_shell_window(h) || !GetPropW(h, w!("MacJanela")).is_invalid() {
             return false; // nossas e as da DLL (têm sombra própria)
         }
-        if crate::janelas::fora_de_tudo(h) {
-            return false;
-        }
         let st = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
         if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_LAYERED) || ex.contains(WS_EX_TRANSPARENT) {

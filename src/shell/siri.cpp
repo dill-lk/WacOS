@@ -7,6 +7,7 @@
 #include "../comum/siri.h"
 #include "../comum/simbolos.h"
 #include "../comum/idioma.h"
+#include "../comum/semaforo.h"  // Golden Gate: painel Siri com proporções e material próprios
 #include <dwmapi.h>
 #include <d2d1effects_2.h>
 #include <windowsx.h>
@@ -24,6 +25,9 @@ const UINT_PTR T_PONTOS = 1;
 float W = 560;  // a largura do campo do Spotlight (MostraPainel): os dois alinhados
 const float PAD = 20, ORB = 30, R = 22;
 const float M = 28;  // folga em volta do painel para o brilho (os cliques nela atravessam: WM_NCHITTEST)
+float SiriOrb() { return semaforo::Aqua() ? 38.f : ORB; }
+float SiriPad() { return semaforo::Aqua() ? 24.f : PAD; }
+float SiriRadius() { return semaforo::Aqua() ? 30.f : R; }
 
 HWND g_wnd, g_back;
 ui::GpuSurface g_s;
@@ -441,7 +445,8 @@ void Paint() {
     double now = anim::Now();
     float sc = Sc();
     bool dark = ui::Dark();
-    float textW = W - PAD * 2 - ORB - 14;
+    float orb = SiriOrb(), pad = SiriPad(), radius = SiriRadius();
+    float textW = W - pad * 2 - orb - 14;
     std::wstring a = g_busy ? std::wstring(Tr(L"Pensando")) + std::wstring((size_t)(g_pontos % 3 + 1), L'.') : g_a;
     float ah = AlturaTexto(a, g_tfA, textW);  // a altura é a do texto inteiro: o painel não cresce aos pulos enquanto ele "digita"
     // a resposta aparece como se fosse digitada (issue #38): ~110 letras por segundo, no máximo 2,2 s (as longas vão mais rápido)
@@ -451,15 +456,15 @@ void Paint() {
         if (n < a.size()) { a = a.substr(0, n); if (n && IS_HIGH_SURROGATE(a.back())) a.pop_back(); }
     }
     float qh = AlturaTexto(g_q, g_tfQ, textW);
-    g_contentH = PAD + qh + 8 + ah + PAD;
+    g_contentH = pad + qh + 8 + ah + pad;
     if (g_entrada) {  // só o campo: uma linha (ou mais, se o texto quebrar)
         qh = 0; ah = std::max(AlturaTexto(g_texto.empty() ? L"M" : g_texto, g_tfA, textW), 20.f);
-        g_contentH = std::max(ORB + PAD * 2, PAD + ah + PAD + 4);
+        g_contentH = std::max(orb + pad * 2, pad + ah + pad + 4);
     }
     HMONITOR hm = MonitorFromWindow(g_wnd, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{ sizeof(mi) }; GetMonitorInfoW(hm, &mi);
     float maxH = (mi.rcWork.bottom - mi.rcWork.top) / sc * 0.6f;
-    float H = std::clamp(g_contentH, ORB + PAD * 2, maxH);
+    float H = std::clamp(g_contentH, orb + pad * 2, maxH);
     g_viewH = H;
     g_scroll = std::clamp(g_scroll, 0.f, std::max(0.f, g_contentH - H));
     int wpx = (int)std::lround((W + 2 * M) * sc), hpx = (int)std::lround((H + 2 * M) * sc);
@@ -472,8 +477,8 @@ void Paint() {
     g_wpx = wpx; g_hpx = hpx; g_H = H;
     if (g_glass && (wpx != g_pecasW || hpx != g_pecasH || dark != g_pecasDark || now - g_pecasAt > 250)) {
         g_pecasW = wpx; g_pecasH = hpx; g_pecasDark = dark; g_pecasAt = now;
-        backdrop::SetPieces(g_back, (float)wpx, (float)hpx, { { D2D1::RectF(mpx, mpx, wpx - mpx, hpx - mpx), R * sc } },
-                                     dark ? D2D1::ColorF(0.13f, 0.13f, 0.14f, 0.55f) : D2D1::ColorF(0.96f, 0.96f, 0.97f, 0.50f), 24.f);
+        backdrop::SetPieces(g_back, (float)wpx, (float)hpx, { { D2D1::RectF(mpx, mpx, wpx - mpx, hpx - mpx), radius * sc } },
+                                     semaforo::Aqua() ? (dark ? D2D1::ColorF(0.12f, 0.13f, 0.17f, 0.64f) : D2D1::ColorF(0.93f, 0.95f, 1.0f, 0.62f)) : (dark ? D2D1::ColorF(0.13f, 0.13f, 0.14f, 0.55f) : D2D1::ColorF(0.96f, 0.96f, 0.97f, 0.50f)), 24.f);
     }
     ID2D1DeviceContext* dc = g_glass ? backdrop::ContentBegin(g_back, wpx, hpx, sc) : nullptr;
     g_inGlass = dc != nullptr;
@@ -485,19 +490,19 @@ void Paint() {
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &br);
     if (br) {
         D2D1_RECT_F box = D2D1::RectF(0, 0, W, H);
-        if (!g_inGlass) Brilho(dc, D2D1::RectF(-1, -1, W + 1, H + 1), R + 1, now - g_openAt, ForcaBrilho(now));
-        if (!g_glass) { br->SetColor(dark ? D2D1::ColorF(0.16f, 0.16f, 0.17f, 0.95f) : D2D1::ColorF(0.96f, 0.96f, 0.97f, 0.95f)); dc->FillRoundedRectangle(D2D1::RoundedRect(box, R, R), br); }
-        if (liquid::On()) liquid::Rim(dc, box, R, dark);
-        else { br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.12f)); dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), R, R), br, 1); }
-        if (!g_inGlass) Orbe(dc, { PAD + ORB / 2, PAD + ORB / 2 }, ORB / 2, now - g_openAt);
-        float x = PAD + ORB + 14;
+        if (!g_inGlass) Brilho(dc, D2D1::RectF(-1, -1, W + 1, H + 1), radius + 1, now - g_openAt, ForcaBrilho(now));
+        if (!g_glass) { br->SetColor(semaforo::Aqua() ? (dark ? D2D1::ColorF(0.12f, 0.13f, 0.17f, 0.97f) : D2D1::ColorF(0.94f, 0.95f, 0.98f, 0.97f)) : (dark ? D2D1::ColorF(0.16f, 0.16f, 0.17f, 0.95f) : D2D1::ColorF(0.96f, 0.96f, 0.97f, 0.95f))); dc->FillRoundedRectangle(D2D1::RoundedRect(box, radius, radius), br); }
+        if (liquid::On()) liquid::Rim(dc, box, radius, dark);
+        else { br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.12f)); dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), radius, radius), br, 1); }
+        if (!g_inGlass) Orbe(dc, { pad + orb / 2, pad + orb / 2 }, orb / 2, now - g_openAt);
+        float x = pad + orb + 14;
         if (g_entrada) {  // o campo: o texto digitado (ou o convite em cinza), o cursor piscando e o microfone à direita
             float y0 = (H - ah) / 2;
             bool ouvindo = voz::Ouvindo();
             bool vazio = g_texto.empty();
             const std::wstring& t = vazio ? std::wstring(ouvindo ? Tr(L"Ouvindo…") : Tr(L"Pergunte à Siri…")) : g_texto;
             {   // o microfone (clique: ditar; de novo: parar)
-                float mx = W - PAD - 14, my = H / 2;
+                float mx = W - pad - 14, my = H / 2;
                 g_mic = D2D1::RectF(mx - 16, my - 16, mx + 16, my + 16);
                 if (ouvindo) {
                     float k = 0.5f + 0.5f * (float)std::sin(now / 220.0);
@@ -531,8 +536,8 @@ void Paint() {
             } else ui::GpuEnd(g_s);
             return;
         }
-        dc->PushAxisAlignedClip(D2D1::RectF(x - 2, 8, W - PAD + 2, H - 8), D2D1_ANTIALIAS_MODE_ALIASED);
-        float y = PAD - g_scroll;
+        dc->PushAxisAlignedClip(D2D1::RectF(x - 2, 8, W - pad + 2, H - 8), D2D1_ANTIALIAS_MODE_ALIASED);
+        float y = pad - g_scroll;
         br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.55f) : D2D1::ColorF(0, 0, 0, 0.5f));
         dc->DrawTextW(g_q.c_str(), (UINT32)g_q.size(), g_tfQ, D2D1::RectF(x, y, x + textW, y + qh + 4), br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         y += qh + 8;
@@ -567,8 +572,9 @@ void PaintFrente() {
     if (ID2D1DeviceContext* gd = ui::GpuBegin(g_s, g_wpx, g_hpx, Sc())) {
         D2D1_MATRIX_3X2_F b2; gd->GetTransform(&b2);
         gd->SetTransform(D2D1::Matrix3x2F::Translation(M, M) * b2);
-        Brilho(gd, D2D1::RectF(-1, -1, W + 1, g_H + 1), R + 1, now - g_openAt, ForcaBrilho(now));
-        Orbe(gd, { PAD + ORB / 2, PAD + ORB / 2 }, ORB / 2, now - g_openAt);
+        Brilho(gd, D2D1::RectF(-1, -1, W + 1, g_H + 1), SiriRadius() + 1, now - g_openAt, ForcaBrilho(now));
+        float orb = SiriOrb(), pad = SiriPad();
+        Orbe(gd, { pad + orb / 2, pad + orb / 2 }, orb / 2, now - g_openAt);
         gd->SetTransform(b2);
         ui::GpuEnd(g_s);
     }
@@ -782,8 +788,8 @@ bool Ready() {
     if (!g_glass) { DestroyWindow(g_back); g_back = nullptr; }
     apps::ours.push_back(g_wnd); if (g_back) apps::ours.push_back(g_back);
     g_s.hwnd = g_wnd;
-    g_tfQ = ui::Format(12.5f, DWRITE_FONT_WEIGHT_NORMAL);
-    g_tfA = ui::Format(15, DWRITE_FONT_WEIGHT_NORMAL);
+    g_tfQ = ui::Format(semaforo::Aqua() ? 13.5f : 12.5f, DWRITE_FONT_WEIGHT_NORMAL);
+    g_tfA = ui::Format(semaforo::Aqua() ? 16.5f : 15.f, DWRITE_FONT_WEIGHT_NORMAL);
     for (auto* f : { g_tfQ, g_tfA }) if (f) f->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
     return true;
 }
@@ -808,7 +814,7 @@ static void MostraPainel(bool teste) {
     // alinhada ao Spotlight: o mesmo monitor (o do ponteiro), o mesmo centro e o topo do painel na altura do campo dele
     float sc = ui::Scale(g_wnd);
     W = spotlight::LarguraCampo();
-    int wpx = (int)std::lround((W + 2 * M) * sc), hpx = (int)std::lround((ORB + PAD * 2 + 2 * M) * sc);
+    int wpx = (int)std::lround((W + 2 * M) * sc), hpx = (int)std::lround((SiriOrb() + SiriPad() * 2 + 2 * M) * sc);
     RECT sp = spotlight::Lugar();
     int x = (sp.left + sp.right - wpx) / 2, y = sp.top - (int)std::lround(M * sc);
     SetWindowPos(g_wnd, HWND_TOPMOST, x, y, wpx, hpx, SWP_NOACTIVATE);

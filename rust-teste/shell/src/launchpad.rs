@@ -509,9 +509,6 @@ struct Geo {
     icon: f32,
     top: f32,
     left: f32,
-    /// deslocamento da grade (Ajustes > Dock > Launchpad: launchpad_pos_x/y, em % da tela)
-    offset_x: f32,
-    offset_y: f32,
 }
 fn layout() -> Geo {
     let st = s();
@@ -524,35 +521,23 @@ fn layout() -> Geo {
             (rc.right as f32 / sc, rc.bottom as f32 / sc)
         },
     };
-    // launchpad_escala (70..130, padrão 100): o tamanho inteiro do Launchpad
-    let size = shell::setting("launchpad_escala", "100").replace(',', ".").parse::<f32>().unwrap_or(100.0).clamp(70.0, 130.0) / 100.0;
-    let k = h / 1080.0 * size;
+    let k = h / 1080.0;
     let step = 216.0 * k;
     // launchpad_icones (issue #40): 1 grande (padrão), 0,85 médio, 0,7 pequeno; a grade fica
     let tam = shell::setting("launchpad_icones", "1").replace(',', ".").parse::<f32>().unwrap_or(1.0).clamp(0.6, 1.0);
-    let base_top = (if liquid::on() { 178.0 } else { 140.0 }) * k;
-    // launchpad_pos_x/y (-30..30, padrão 0): move a grade, sem deixar sair da tela
-    let dx = shell::setting("launchpad_pos_x", "0").replace(',', ".").parse::<f32>().unwrap_or(0.0).clamp(-30.0, 30.0) * w / 100.0;
-    let dy = shell::setting("launchpad_pos_y", "0").replace(',', ".").parse::<f32>().unwrap_or(0.0).clamp(-30.0, 30.0) * h / 100.0;
-    let max_x = ((w - (step * (COLS - 1) as f32 + 108.0 * k * tam)) / 2.0).max(0.0);
-    let offset_x = dx.clamp(-max_x, max_x);
-    let min_y = 20.0 * k - base_top;
-    let max_y = h - 10.0 * k - 934.0 * k;
-    let offset_y = dy.clamp(min_y, min_y.max(max_y));
-    Geo { w, h, k, step, row_step: 166.0 * k, icon: 108.0 * k * tam, top: base_top + offset_y, left: w / 2.0 + offset_x - step * (COLS - 1) as f32 / 2.0, offset_x, offset_y }
+    Geo { w, h, k, step, row_step: 166.0 * k, icon: 108.0 * k * tam, top: (if liquid::on() { 178.0 } else { 140.0 }) * k, left: w / 2.0 - step * (COLS - 1) as f32 / 2.0 }
 }
 fn cell_center(g: &Geo, k: usize) -> Ponto {
     pt(g.left + (k % COLS) as f32 * g.step, g.top + (k / COLS) as f32 * g.row_step)
 }
 fn search_rect(g: &Geo) -> RectF {
-    let cx = g.w / 2.0 + g.offset_x;
     if liquid::on() {
-        return rf(cx - 240.0 * g.k, g.offset_y + 24.0 * g.k, cx + 240.0 * g.k, g.offset_y + 64.0 * g.k);
+        return rf(g.w / 2.0 - 240.0 * g.k, 24.0 * g.k, g.w / 2.0 + 240.0 * g.k, 64.0 * g.k);
     }
-    rf(cx - 150.0 * g.k, g.offset_y + 29.0 * g.k, cx + 150.0 * g.k, g.offset_y + 59.0 * g.k)
+    rf(g.w / 2.0 - 150.0 * g.k, 29.0 * g.k, g.w / 2.0 + 150.0 * g.k, 59.0 * g.k)
 }
 fn dots_y(g: &Geo) -> f32 {
-    g.offset_y + 930.0 * g.k
+    930.0 * g.k
 }
 fn hit_icon(g: &Geo, p: Ponto) -> i32 {
     let st = s();
@@ -706,7 +691,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, g: &Geo) {
     let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: ease, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
     dc.PushLayer(&lp, None);
     let z = 1.10 - 0.10 * zoom_k; // os ícones chegam um pouco maiores e assentam
-    dc.SetTransform(&mat::mul(&mat::scale(z, z, g.w / 2.0 + g.offset_x, g.h / 2.0 + g.offset_y), &base));
+    dc.SetTransform(&mat::mul(&mat::scale(z, z, g.w / 2.0, g.h / 2.0), &base));
     let mut zb = Default::default();
     dc.GetTransform(&mut zb);
     let Ok(br) = dc.CreateSolidColorBrush(&col(1.0, 1.0, 1.0, 1.0), None) else {
@@ -1108,19 +1093,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, mut l: LPARAM) -> L
             if wp.0 & 0xFFFF == WA_INACTIVE as usize {
                 if st.open && !st.closing {
                     log!("launchpad: perdeu o foco, fechando");
-                    // pedido de 02/12/2026: um Win que o gancho não viu abriu o Iniciar/Pesquisa do Windows por cima do
-                    // Launchpad; quem apertou Win queria fechar o nosso, então fecha o do Windows também (Esc)
-                    let mut to = HWND(l.0 as *mut std::ffi::c_void);
-                    if to.0.is_null() {
-                        to = GetForegroundWindow();
-                    }
-                    let mut pid = 0u32;
-                    GetWindowThreadProcessId(to, Some(&mut pid));
-                    let exe = crate::apps::exe_of_pid(pid).to_lowercase();
-                    if exe.ends_with("startmenuexperiencehost.exe") || exe.ends_with("searchhost.exe") {
-                        log!("launchpad: o Win foi ao Windows com o Launchpad aberto; fechando o Iniciar também");
-                        crate::spotlight::fecha_iniciar_windows();
-                    }
                 }
                 close();
             }
@@ -1272,10 +1244,6 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, mut l: LPARAM) -> L
         }
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wp.0 as u16);
-            if crate::shell::win_no_painel(vk.0) {
-                close(); // a tecla Windows com o Launchpad aberto: fecha (o Iniciar não abre)
-                return LRESULT(0);
-            }
             if vk == VK_ESCAPE && st.jiggle {
                 st.jiggle = false;
             } else if vk == VK_ESCAPE {

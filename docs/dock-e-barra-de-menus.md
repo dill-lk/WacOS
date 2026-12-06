@@ -19,6 +19,9 @@ Esquerda → direita: **logo** (próprio, não o da Apple) · **nome do app ativ
 Direita ← esquerda: **relógio** ("sáb. 7 de nov. 10:45") · **Central de Controle** · **Spotlight** ·
 **ícones de status** (a bandeja dos apps, ver `estudo-bandeja.md`).
 
+- "Ocultar e mostrar a barra de menus automaticamente" em Ajustes > Central de Controle deixa as janelas
+  usarem a tela inteira; levar o ponteiro ao topo revela a barra sobre a faixa do papel de parede.
+
 Menu do logo (equivalente ao menu Apple):
 
 | Mac | Windows |
