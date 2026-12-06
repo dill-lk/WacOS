@@ -4,7 +4,7 @@
 
 # WacOS
 
-**macOS on top of Windows 11: menu bar, Dock, Finder, Spotlight, Control Center and Liquid Glass, in native Rust.**
+**macOS on top of Windows 11: menu bar, Dock, Finder, Spotlight, Control Center and Liquid Glass, in native C++.**
 
 [![Stars](https://img.shields.io/github/stars/renzyxx/WacOS?style=flat&logo=github&label=Stars)](https://github.com/renzyxx/WacOS/stargazers)
 [![Forks](https://img.shields.io/github/forks/renzyxx/WacOS?style=flat&logo=github&label=Forks)](https://github.com/renzyxx/WacOS/network/members)
@@ -12,7 +12,7 @@
 [![Latest release](https://img.shields.io/github/v/release/renzyxx/WacOS?style=flat&label=Release)](https://github.com/renzyxx/WacOS/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/renzyxx/WacOS/build.yml?branch=main&style=flat&label=Build)](https://github.com/renzyxx/WacOS/actions/workflows/build.yml)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat&logo=windows11&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-native-B7410E?style=flat&logo=rust&logoColor=white)
+![C++](https://img.shields.io/badge/C%2B%2B-native-00599C?style=flat&logo=c%2B%2B&logoColor=white)
 
 [![Download WacOS](https://img.shields.io/badge/DOWNLOAD-WacOS_for_Windows_11-0A84FF?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/renzyxx/WacOS/releases/latest)
 [![Join the WacOS Discord](https://img.shields.io/badge/DISCORD-Join_us-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/bDVydgSKPv)
@@ -25,7 +25,7 @@ the Dock, Finder, Spotlight, Control Center, Notification Center, Mission Contro
 set of built-in apps. Pick the new macOS 27 **Golden Gate** look, the macOS Tahoe look with Liquid Glass, the
 macOS Sequoia look, or the classic **Mac OS X Leopard** (2007) Aqua look.
 
-Everything is native Rust (Win32, Direct2D, DirectComposition). No Electron, no web views. It uses about 750 MB of RAM
+Everything is native C++ (Win32, Direct2D, DirectComposition). No Electron, no web views. It uses about 750 MB of RAM
 and under 1% CPU on a 3440×1440 desktop.
 
 https://github.com/user-attachments/assets/02e58b90-9ccb-4b63-852a-8c0ebd2c3375
@@ -312,29 +312,30 @@ Starring the repository and sharing it also helps.
 
 ## Build
 
-WacOS is written in **Rust** since build-63 (the old C++ edition in `src/` is frozen, tag `cpp-final`). Requirements:
-[Rust](https://rustup.rs) (stable, with the `i686-pc-windows-msvc` target for the 32-bit title bar DLL), Visual Studio
-2022 Build Tools (MSVC linker) and the Windows 10/11 SDK (`rc.exe` for icons and version info).
+WacOS is written in **C++** (Win32, Direct2D, DirectComposition). Requirements: Visual Studio 2022 Build Tools
+(MSVC compiler and linker) and the Windows 10/11 SDK (`rc.exe` for icons and version info).
 
 ```
-rustup target add i686-pc-windows-msvc
-powershell -File rust-teste\build-rust.ps1 -Unica     everything, output in rust-teste\dist\WacOS-Unica\bin
-cd rust-teste && cargo build -p wacos-shell            quick check of one crate (shell, finder, ajustes...)
-tools\empacotar.ps1 -Bin rust-teste\dist\WacOS-Unica\bin   the installer package (dist\WacOS-<date>.zip)
+build.cmd                                     everything, output in bin\
+build.cmd janelas                             the Mac title bar DLLs (32 and 64-bit)
+build.cmd finder                              quick check of one program (finder, shell, ajustes, notas...)
+tools\empacotar.ps1 -SemSistema -SemAjustes   the installer package (dist\WacOS-<date>.zip)
 ```
 
 ## Layout
 
-All the code lives in `rust-teste/` (a Cargo workspace):
+All the code lives in `src/`:
 
 - `shell`: the shell (menu bar, Dock, Spotlight, Control Center, Mission Control, Dynamic Island, Liquid Glass...).
-- `apps/*`: Finder, System Settings (`ajustes`), Activity Monitor (`monitor`) and the other built-in apps.
+- `finder`, `ajustes`, `monitor`, `notas`, `calculadora`, `terminal`, `preview`, `relogio`, ...: the built-in apps,
+  one folder each.
 - `janelas`: Mac title bars injected into other apps' windows; `dialogo`: the Mac-style Open/Save panels and
   alerts.
-- `comum`: shared code (names, language files in `comum/idioma`, glass, shadows, settings).
-- `instalador`: install, update and uninstall scripts. `tools`: build and packaging tools.
+- `comum`: shared code (names, language files `idioma_*.inc`, glass, shadows, settings).
+- `setup`: `WacOSSetup.exe` (install, update, uninstall). `tools`: build and packaging tools.
+- `instalador`: install, update and uninstall scripts.
 - `icones`: icon packs (Sequoia, Tahoe) and SF Symbols.
-- `src/`: the old C++ edition, kept for reference only. Pull requests there are not accepted anymore.
+- `rust-teste/`: an experimental Rust port, kept for reference only. It is not built, published or maintained.
 
 ## Performance
 
