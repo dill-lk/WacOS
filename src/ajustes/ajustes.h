@@ -67,6 +67,9 @@ void NaInterface(std::function<void()> f);       // roda f na thread da interfac
 bool Dark();
 D2D1_COLOR_F Accent();
 void OpenUri(const std::wstring& uri);            // ms-settings:..., arquivos, URLs
+bool Confirm(const std::wstring& title, const std::wstring& instruction, const std::wstring& content,
+             const std::wstring& confirmLabel, const std::wstring& cancelLabel);
+void Notice(const std::wstring& title, const std::wstring& instruction, const std::wstring& content);
 
 // Desenho reaproveitado pelas páginas (main.cpp)
 void Text(Ctx& c, const std::wstring& s, D2D1_RECT_F r, IDWriteTextFormat* tf, D2D1_COLOR_F col);
@@ -189,6 +192,24 @@ int WheelLines();
 void SetWheelLines(int n);
 bool SnapEnabled();
 void SetSnapEnabled(bool on);
+
+// Acessibilidade (preferências do próprio Windows)
+bool HighContrast();
+void SetHighContrast(bool on);
+bool StickyKeys();
+void SetStickyKeys(bool on);
+bool FilterKeys();
+void SetFilterKeys(bool on);
+bool ToggleKeys();
+void SetToggleKeys(bool on);
+bool MouseKeys();
+void SetMouseKeys(bool on);
+bool ShowSounds();
+void SetShowSounds(bool on);
+bool ClientAreaAnimations();
+void SetClientAreaAnimations(bool on);
+int CaretWidth();
+void SetCaretWidth(int pixels);
 
 // Usuários e impressoras
 std::vector<std::wstring> LocalUsers();

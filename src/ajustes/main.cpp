@@ -9,6 +9,9 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include <wincodec.h>
 #include <set>
 #include <thread>
@@ -291,6 +294,48 @@ void aj::OpenUri(const std::wstring& uri) {
         if (ok) return;
     }
     ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+bool aj::Confirm(const std::wstring& title, const std::wstring& instruction, const std::wstring& content,
+                 const std::wstring& confirmLabel, const std::wstring& cancelLabel) {
+    const std::wstring windowTitle = Tr(title), mainText = Tr(instruction), body = Tr(content);
+    const std::wstring yes = Tr(confirmLabel), no = Tr(cancelLabel);
+    TASKDIALOG_BUTTON buttons[] = { { 1001, yes.c_str() }, { 1002, no.c_str() } };
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = g_hwnd;
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    config.pszWindowTitle = windowTitle.c_str();
+    config.pszMainInstruction = mainText.c_str();
+    config.pszContent = body.empty() ? nullptr : body.c_str();
+    config.pszMainIcon = TD_WARNING_ICON;
+    config.cButtons = ARRAYSIZE(buttons);
+    config.pButtons = buttons;
+    config.nDefaultButton = 1002;  // cancel is the conservative default
+    int selected = 0;
+    if (SUCCEEDED(TaskDialogIndirect(&config, &selected, nullptr, nullptr))) return selected == 1001;
+
+    std::wstring fallback = mainText;
+    if (!body.empty()) fallback += L"\n\n" + body;
+    return MessageBoxW(g_hwnd, fallback.c_str(), windowTitle.c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+}
+
+void aj::Notice(const std::wstring& title, const std::wstring& instruction, const std::wstring& content) {
+    const std::wstring windowTitle = Tr(title), mainText = Tr(instruction), body = Tr(content);
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = g_hwnd;
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    config.dwCommonButtons = TDCBF_OK_BUTTON;
+    config.pszWindowTitle = windowTitle.c_str();
+    config.pszMainInstruction = mainText.c_str();
+    config.pszContent = body.empty() ? nullptr : body.c_str();
+    config.pszMainIcon = TD_INFORMATION_ICON;
+    if (FAILED(TaskDialogIndirect(&config, nullptr, nullptr, nullptr))) {
+        std::wstring fallback = mainText;
+        if (!body.empty()) fallback += L"\n\n" + body;
+        MessageBoxW(g_hwnd, fallback.c_str(), windowTitle.c_str(), MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 void aj::Push(const std::wstring& title, Builder b) {

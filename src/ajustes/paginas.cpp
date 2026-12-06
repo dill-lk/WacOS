@@ -1,6 +1,8 @@
 ﻿// As páginas do Ajustes do Sistema, na ordem e com os nomes do macOS Sequoia (pt-BR). Cada uma
 // mostra e muda o equivalente do Windows; o que não tem como ser feito aqui abre a página do Windows.
 #include "ajustes.h"
+#include "settings_apps.h"
+#include "storage_settings.h"
 #include "../comum/fonte_cjk.h" // a reserva para coreano, japonês e chinês
 #include <set>
 #include <mutex>
@@ -41,6 +43,8 @@ static float LarguraRotulo(const wchar_t* pt, IDWriteTextFormat* tf) {
 }
 
 Page Armazenamento();
+Page AppsInstalados();
+Page AppsPadrao();
 
 namespace {
 
@@ -420,7 +424,120 @@ Page Armazenamento() {
         };
         p.groups.push_back(G({ r }));
     }
-    p.groups.push_back(Plain(Buttons({ { L"Recomendações…", [] { OpenUri(L"ms-settings:storagesense"); } } })));
+    const auto trash = storage_settings::QueryRecycleBin();
+    std::wstring trashSummary = !trash.available ? Tr(L"Indisponível") : !trash.items ? Tr(L"Nenhum item na Lixeira")
+        : std::to_wstring(trash.items) + L" " + Tr(trash.items == 1 ? L"item" : L"itens") + L" · " + Size(trash.bytes);
+    const std::vector<int> cleanupAges = { 7, 14, 30, 60, 90 };
+    auto getCleanupAge = [cleanupAges] {
+        const std::wstring saved = Setting(L"limpeza_temp_dias", L"30");
+        for (int days : cleanupAges) if (saved == std::to_wstring(days)) return days;
+        return 30;
+    };
+    const std::vector<std::wstring> cleanupAgeLabels = { Tr(L"7 dias"), Tr(L"14 dias"), Tr(L"30 dias"), Tr(L"60 dias"), Tr(L"90 dias") };
+    p.groups.push_back(G({
+        Value(L"Lixeira", trashSummary),
+        Button(L"Esvaziar Lixeira…", L"Esvaziar", [] { if (storage_settings::EmptyRecycleBin()) Rebuild(); },
+               L"O Windows pedirá confirmação antes de apagar os itens permanentemente."),
+        Popup(L"Idade mínima", cleanupAgeLabels,
+              [cleanupAges, getCleanupAge] {
+                  const int days = getCleanupAge();
+                  for (int i = 0; i < (int)cleanupAges.size(); ++i) if (cleanupAges[i] == days) return i;
+                  return 2;
+              },
+              [cleanupAges](int i) {
+                  i = std::clamp(i, 0, (int)cleanupAges.size() - 1);
+                  SetSetting(L"limpeza_temp_dias", std::to_wstring(cleanupAges[i]));
+              }),
+        Button(L"Limpar arquivos temporários antigos…", L"Limpar…", [getCleanupAge] { if (storage_settings::CleanOldUserTempFiles(getCleanupAge())) Rebuild(); },
+               L"Limpa somente arquivos da pasta temporária deste usuário mais antigos que o limite escolhido; arquivos em uso ou protegidos são ignorados.")
+    }, L"Limpeza de armazenamento", L"Veja o espaço em cada unidade e remova itens que não são mais necessários."));
+    return p;
+}
+
+namespace {
+std::wstring AssociationApp(const wchar_t* association, bool protocol) {
+    const ASSOCF flags = protocol ? ASSOCF_IS_PROTOCOL : ASSOCF_NONE;
+    const ASSOCSTR kinds[] = { ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_EXECUTABLE, ASSOCSTR_PROGID };
+    for (ASSOCSTR kind : kinds) {
+        DWORD length = 0;
+        HRESULT hr = AssocQueryStringW(flags, kind, association, nullptr, nullptr, &length);
+        if (FAILED(hr) || !length || length > 32768) continue;
+        std::vector<wchar_t> value(length + 1, L'\0');
+        DWORD capacity = (DWORD)value.size();
+        hr = AssocQueryStringW(flags, kind, association, nullptr, value.data(), &capacity);
+        if (FAILED(hr) || !value[0]) continue;
+        std::wstring result = value.data();
+        if (kind == ASSOCSTR_EXECUTABLE) {
+            const size_t slash = result.find_last_of(L"\\/");
+            if (slash != std::wstring::npos && slash + 1 < result.size()) result.erase(0, slash + 1);
+        }
+        return result;
+    }
+    return Tr(L"Sem aplicativo padrão");
+}
+}  // namespace
+
+Page AppsInstalados() {
+    Page p;
+    const auto apps = settings_apps::Installed();
+    p.groups.push_back(G({ Value(L"Aplicativos encontrados", std::to_wstring(apps.size())),
+                           Note(L"Esta lista mostra programas de área de trabalho registrados na lista de desinstalação do Windows. Apps da Microsoft Store podem aparecer apenas na lista completa do Windows.") },
+                         L"Aplicativos instalados"));
+
+    Group installed = G({}, L"Programas" );
+    for (const auto& app : apps) {
+        std::wstring detail = app.publisher;
+        if (!app.version.empty()) { if (!detail.empty()) detail += L" · "; detail += Tr(L"Versão"); detail += L" " + app.version; }
+        if (app.sizeKiB) { if (!detail.empty()) detail += L" · "; detail += Tr(L"Uso estimado"); detail += L" " + Size(app.sizeKiB * 1024); }
+        if (detail.empty()) detail = Tr(L"Sem detalhes do fornecedor ou da versão.");
+        if (app.canUninstall) {
+            installed.rows.push_back(Button(app.name, L"Desinstalar…", [app] { if (settings_apps::Uninstall(app)) Rebuild(); }, detail));
+        } else {
+            detail += L" · "; detail += Tr(L"O desinstalador não pôde ser iniciado com segurança pelo WacOS.");
+            installed.rows.push_back(Button(app.name, L"Abrir no Windows…", [] { OpenUri(L"ms-settings:appsfeatures"); }, detail));
+        }
+    }
+    if (apps.empty()) installed.rows.push_back(Note(L"Nenhum programa de área de trabalho foi encontrado."));
+    p.groups.push_back(std::move(installed));
+    p.groups.push_back(G({
+        Button(L"Lista completa, incluindo apps da Microsoft Store", L"Abrir no Windows…", [] { OpenUri(L"ms-settings:appsfeatures"); },
+               L"O Windows também pode listar pacotes e componentes que não publicam uma entrada de desinstalação tradicional."),
+        Link(L"Aplicativos padrão", [] { Push(L"Apps Padrão", AppsPadrao); }, 0xE71D, C_BLUE)
+    }, L"Mais opções"));
+    p.groups.push_back(Plain(Buttons({ { L"Atualizar lista", [] { Rebuild(); } } })));
+    return p;
+}
+
+Page AppsPadrao() {
+    Page p;
+    p.groups.push_back(G({
+        Value(L"Links da Web (HTTP)", AssociationApp(L"http", true)),
+        Value(L"Links seguros (HTTPS)", AssociationApp(L"https", true)),
+        Value(L"E-mail (mailto)", AssociationApp(L"mailto", true)),
+        Value(L"Páginas da Web (.html)", AssociationApp(L".html", false)),
+        Value(L"Páginas da Web (.htm)", AssociationApp(L".htm", false)),
+        Value(L"Arquivos PDF (.pdf)", AssociationApp(L".pdf", false)),
+        Value(L"Arquivos de texto (.txt)", AssociationApp(L".txt", false)),
+        Value(L"Imagens JPEG (.jpg)", AssociationApp(L".jpg", false)),
+        Value(L"Imagens PNG (.png)", AssociationApp(L".png", false)),
+        Value(L"Imagens SVG (.svg)", AssociationApp(L".svg", false)),
+        Value(L"Arquivos compactados (.zip)", AssociationApp(L".zip", false)),
+        Value(L"Documentos Word (.docx)", AssociationApp(L".docx", false)),
+        Value(L"Planilhas Excel (.xlsx)", AssociationApp(L".xlsx", false)),
+        Value(L"Arquivos CSV (.csv)", AssociationApp(L".csv", false)),
+        Value(L"Arquivos JSON (.json)", AssociationApp(L".json", false)),
+        Value(L"Áudio (.mp3)", AssociationApp(L".mp3", false)),
+        Value(L"Áudio (.wav)", AssociationApp(L".wav", false)),
+        Value(L"Vídeo (.mp4)", AssociationApp(L".mp4", false)),
+        Value(L"Vídeo (.mkv)", AssociationApp(L".mkv", false))
+    }, L"Aplicativos padrão", L"Veja os aplicativos que o Windows abre para estes tipos de link e arquivo."));
+    p.groups.push_back(G({
+        Note(L"O Windows protege as associações de arquivos e links. Esta página mostra os padrões atuais; use a tela oficial do Windows para alterá-los, quando disponível."),
+        Button(L"Escolher aplicativos padrão…", L"Abrir no Windows…", [] { OpenUri(L"ms-settings:defaultapps"); },
+               L"A confirmação da alteração e a escolha final continuam sob controle do Windows."),
+        Button(L"Recarregar padrões", L"Atualizar", [] { Rebuild(); }, L"Lê novamente as associações atuais do Windows."),
+        Link(L"Aplicativos instalados", [] { Push(L"Aplicativos instalados", AppsInstalados); }, 0xE71D, C_BLUE)
+    }, L"Gerenciar padrões"));
     return p;
 }
 
@@ -754,23 +871,62 @@ Page Geral() {
 }
 
 // ================= Acessibilidade
+static void LaunchAccessibilityTool(const wchar_t* executable, const std::wstring& name) {
+    wchar_t system[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(system, ARRAYSIZE(system));
+    if (!length || length >= ARRAYSIZE(system)) {
+        aj::Notice(L"Acessibilidade", L"Não foi possível iniciar esta ferramenta.", name);
+        return;
+    }
+    std::wstring path = std::wstring(system) + L"\\" + executable;
+    SHELLEXECUTEINFOW run{ sizeof(run) };
+    run.fMask = SEE_MASK_FLAG_NO_UI;
+    run.hwnd = Window();
+    run.lpVerb = L"open";
+    run.lpFile = path.c_str();
+    run.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&run)) aj::Notice(L"Acessibilidade", L"Não foi possível iniciar esta ferramenta.", name);
+}
+
 Page Acessibilidade() {
     Page p;
-    p.groups.push_back(G({ Uri(L"Narrador", L"ms-settings:easeofaccess-narrator", 0xE7F5, C_DARK),
-                           Uri(L"Lupa", L"ms-settings:easeofaccess-magnifier", 0xE71E, C_DARK),
-                           Uri(L"Tela", L"ms-settings:easeofaccess-display", 0xE7F4, C_BLUE),
-                           Uri(L"Tamanho do Texto", L"ms-settings:easeofaccess-display", 0xE8D2, C_BLUE),
-                           Uri(L"Filtros de Cor", L"ms-settings:easeofaccess-colorfilter", 0xE790, C_ORANGE) }, L"Visão"));
-    p.groups.push_back(G({ Uri(L"Áudio", L"ms-settings:easeofaccess-audio", 0xE767, C_PINK),
-                           Uri(L"Legendas", L"ms-settings:easeofaccess-closedcaptioning", 0xE7F0, C_GRAY) }, L"Audição"));
-    p.groups.push_back(G({ Uri(L"Controle por Voz", L"ms-settings:easeofaccess-speechrecognition", 0xE720, C_BLUE),
-                           Uri(L"Teclado", L"ms-settings:easeofaccess-keyboard", 0xE765, C_GRAY),
-                           Uri(L"Ponteiro do Mouse", L"ms-settings:easeofaccess-mousepointer", 0xE962, C_GRAY) }, L"Motor"));
-    // Reduzir Movimento do Mac (Acessibilidade > Tela): janelas, Spotlight e Central de Notificações aparecem na hora,
-    // a Central de Controle só com fade (medido no macOS 26; Shell: anim::reduceMotion)
-    p.groups.push_back(G({ Toggle(L"Reduzir movimento", [] { return Setting(L"reduzir_movimento", L"0") == L"1"; },
-                                  [](bool v) { SetSetting(L"reduzir_movimento", v ? L"1" : L"0"); Rebuild(); },
-                                  L"Troca os movimentos e as mudanças de tamanho por cortes secos ou fades curtos.") }, L"Movimento"));
+    p.groups.push_back(G({
+        Toggle(L"Alto contraste", [] { return sys::HighContrast(); }, [](bool on) { sys::SetHighContrast(on); },
+               L"Aplica as cores de alto contraste do Windows em todo o sistema."),
+        Slider(L"Largura do cursor de texto", 1, 20, [] { return (float)sys::CaretWidth(); },
+               [](float v) { sys::SetCaretWidth((int)std::lround(v)); }, L"Fino", L"Largo"),
+        Button(L"Narrador", L"Iniciar…", [] { LaunchAccessibilityTool(L"Narrator.exe", L"Narrador"); },
+               L"Inicia o leitor de tela integrado do Windows."),
+        Button(L"Lupa", L"Abrir…", [] { LaunchAccessibilityTool(L"Magnify.exe", L"Lupa"); },
+               L"Inicia a ferramenta de ampliação de tela do Windows.")
+    }, L"Visão", L"Controles aplicados diretamente pelo Windows."));
+    p.groups.push_back(G({
+        Toggle(L"Alertas visuais em vez de sons", [] { return sys::ShowSounds(); }, [](bool on) { sys::SetShowSounds(on); },
+               L"Avisa aos aplicativos compatíveis para apresentar alertas visuais em vez de sons.")
+    }, L"Audição"));
+    p.groups.push_back(G({
+        Toggle(L"Teclas de aderência", [] { return sys::StickyKeys(); }, [](bool on) { sys::SetStickyKeys(on); },
+               L"Permite usar Ctrl, Alt, Shift e a tecla Windows um de cada vez."),
+        Toggle(L"Teclas de filtro", [] { return sys::FilterKeys(); }, [](bool on) { sys::SetFilterKeys(on); },
+               L"Ignora pressionamentos breves ou repetidos do teclado."),
+        Toggle(L"Teclas de alternância", [] { return sys::ToggleKeys(); }, [](bool on) { sys::SetToggleKeys(on); },
+               L"Reproduz um sinal ao pressionar Caps Lock, Num Lock ou Scroll Lock."),
+        Toggle(L"Teclas do Mouse", [] { return sys::MouseKeys(); }, [](bool on) { sys::SetMouseKeys(on); },
+               L"Controla o ponteiro do mouse com o teclado numérico."),
+        Button(L"Teclado virtual", L"Abrir…", [] { LaunchAccessibilityTool(L"osk.exe", L"Teclado virtual"); },
+               L"Abre o teclado virtual do Windows.")
+    }, L"Motor", L"Recursos de entrada do Windows."));
+    p.groups.push_back(G({
+        Toggle(L"Animações do Windows", [] { return sys::ClientAreaAnimations(); }, [](bool on) { sys::SetClientAreaAnimations(on); },
+               L"Ativa ou desativa animações em aplicativos do Windows que respeitam esta preferência."),
+        Toggle(L"Reduzir movimento no WacOS", [] { return Setting(L"reduzir_movimento", L"0") == L"1"; },
+               [](bool on) { SetSetting(L"reduzir_movimento", on ? L"1" : L"0"); Rebuild(); },
+               L"Reduz os movimentos e as mudanças de tamanho nas janelas e nos painéis do WacOS.")
+    }, L"Movimento"));
+    p.groups.push_back(G({
+        Button(L"Filtros de cor, legendas e fala", L"Mais opções…", [] { OpenUri(L"ms-settings:easeofaccess"); },
+               L"Esses recursos avançados ainda são configurados pelo Windows; os controles acima alteram preferências reais do sistema.")
+    }, L"Outras ferramentas de acessibilidade"));
     return p;
 }
 
@@ -2080,7 +2236,7 @@ Page MesaDock() {
                            // issue #4: como no Mac, o Finder fica no Alt+Tab mesmo sem janela; desligado, só com janela aberta
                            Toggle(L"Mostrar o Finder no Alt+Tab mesmo sem janelas", [] { return Setting(L"seletor_finder", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"seletor_finder", v ? L"1" : L"0"); }),
-                           Uri(L"Navegador padrão", L"ms-settings:defaultapps") }, L"Janelas"));
+                           Link(L"Navegador padrão", [] { Push(L"Apps Padrão", AppsPadrao); }) }, L"Janelas"));
     // Organizador Visual (Stage Manager): só o app da frente na tela, os outros numa faixa à esquerda
     p.groups.push_back(G({ Toggle(L"Organizador Visual", flag(L"organizador", L"0"), setFlag(L"organizador")) }, L"",
                          L"Os outros apps ficam numa faixa à esquerda; clique numa miniatura para trazer o app."));
@@ -2901,7 +3057,9 @@ std::vector<SideItem>& SidebarItems() {
         { L"Rede", 0xE774, C_BLUE, Rede, 0, L"ethernet internet ip firewall vpn proxy", L"rede" },
         { battery ? L"Bateria" : L"Energia", (wchar_t)(battery ? 0xE83F : 0xE945), C_GREEN, Energia, 0, L"energia bateria repouso suspender modo desempenho", L"energia" },
         { L"Geral", 0xE713, C_GRAY, Geral, 1, L"sobre atualização armazenamento data hora idioma início", L"geral" },
-        { L"Acessibilidade", 0xE776, C_BLUE, Acessibilidade, 1, L"narrador lupa legendas", L"acessibilidade" },
+        { L"Aplicativos", 0xE71D, C_BLUE, AppsInstalados, 1, L"apps programas instalar desinstalar loja", L"aplicativos" },
+        { L"Apps Padrão", 0xE71D, C_BLUE, AppsPadrao, 1, L"aplicativos padrão navegador arquivos links associação", L"apps-padrao" },
+        { L"Acessibilidade", 0xE776, C_BLUE, Acessibilidade, 1, L"narrador lupa teclado mouse alto contraste acessibilidade", L"acessibilidade" },
         { L"Aparência", 1, 0x1C1C1E, Aparencia, 1, L"tema escuro claro destaque cor", L"aparencia" },
         { L"Apple Intelligence e Siri", 0xE720, C_PURPLE, Inteligencia, 1, L"copilot fala voz assistente", L"inteligencia" },
         { L"Central de Controle", 0xE9E9, C_GRAY, CentralControle, 1, L"barra de menus relógio ícones microfone câmera", L"central" },
@@ -2936,7 +3094,8 @@ std::vector<SideItem>& SidebarItems() {
 std::wstring SymbolFor(const std::wstring& label) {
     static const std::map<std::wstring, std::wstring> m = {
         { L"Wi‑Fi", L"wifi" }, { L"Rede", L"globe" }, { L"Energia", L"bolt.fill" }, { L"Bateria", L"battery.100percent" },
-        { L"Geral", L"gearshape.fill" }, { L"Experimental", L"sparkles" }, { L"Acessibilidade", L"accessibility" }, { L"Aparência", L"circle.lefthalf.filled" },
+        { L"Geral", L"gearshape.fill" }, { L"Aplicativos", L"square.grid.2x2.fill" }, { L"Apps Padrão", L"slider.horizontal.3" },
+        { L"Experimental", L"sparkles" }, { L"Acessibilidade", L"accessibility" }, { L"Aparência", L"circle.lefthalf.filled" },
         { L"Apple Intelligence e Siri", L"apple.intelligence" }, { L"Siri", L"apple.intelligence" }, { L"Assistente e Fala", L"apple.intelligence" }, { L"Central de Controle", L"switch.2" },
         { L"Ilha Dinâmica", L"menubar.dock.rectangle" }, { L"Mostrar o uso do microfone e da câmera", L"microphone.fill" },
         { L"Mesa e Dock", L"dock.rectangle" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
@@ -2996,10 +3155,10 @@ int SidebarIndexFor(const std::wstring& idOrUri) {
         { L"ms-settings:keyboard", L"teclado" }, { L"ms-settings:mousetouchpad", L"mouse" }, { L"ms-settings:devices-touchpad", L"trackpad" },
         { L"ms-settings:printers", L"impressoras" }, { L"ms-settings:dateandtime", L"geral" }, { L"ms-settings:windowsupdate", L"geral" },
         { L"ms-settings:storagesense", L"geral" }, { L"ms-settings:search", L"spotlight" },
-        { L"ms-settings:activation", L"geral" }, { L"ms-settings:appsfeatures", L"geral" }, { L"ms-settings:apps-volume", L"som" },
+        { L"ms-settings:activation", L"geral" }, { L"ms-settings:appsfeatures", L"aplicativos" }, { L"ms-settings:apps-volume", L"som" },
         { L"ms-settings:autoplay", L"geral" }, { L"ms-settings:backup", L"nuvem" }, { L"ms-settings:clipboard", L"ilha" },
         { L"ms-settings:connecteddevices", L"bluetooth" }, { L"ms-settings:cortana-windowssearch", L"spotlight" },
-        { L"ms-settings:crossdevice", L"geral" }, { L"ms-settings:defaultapps", L"dock" }, { L"ms-settings:developers", L"experimental" },
+        { L"ms-settings:crossdevice", L"geral" }, { L"ms-settings:defaultapps", L"apps-padrao" }, { L"ms-settings:developers", L"experimental" },
         { L"ms-settings:deviceencryption", L"privacidade" }, { L"ms-settings:disksandvolumes", L"geral" },
         { L"ms-settings:family-group", L"tempo" }, { L"ms-settings:findmydevice", L"privacidade" }, { L"ms-settings:fonts", L"aparencia" },
         { L"ms-settings:multitasking", L"dock" }, { L"ms-settings:nightlight", L"telas" }, { L"ms-settings:optionalfeatures", L"geral" },

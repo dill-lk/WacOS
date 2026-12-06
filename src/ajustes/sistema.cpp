@@ -668,6 +668,84 @@ void sys::SetSnapEnabled(bool on) {
     if (on && FindWindowW(L"ShellMensagens", nullptr)) SystemParametersInfoW(0x0083, FALSE, nullptr, 0);  // gravado ligado; na sessão o Shell encaixa
 }
 
+// ================= Acessibilidade: SystemParametersInfo mantém os controles alinhados aos valores reais do Windows
+bool sys::HighContrast() {
+    HIGHCONTRASTW hc{ sizeof(hc) };
+    wchar_t scheme[MAX_PATH]{};
+    hc.lpszDefaultScheme = scheme;
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
+}
+void sys::SetHighContrast(bool on) {
+    HIGHCONTRASTW hc{ sizeof(hc) };
+    wchar_t scheme[MAX_PATH]{};
+    hc.lpszDefaultScheme = scheme;
+    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0)) return;
+    if (on) hc.dwFlags |= HCF_HIGHCONTRASTON; else hc.dwFlags &= ~HCF_HIGHCONTRASTON;
+    SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(hc), &hc, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::StickyKeys() {
+    STICKYKEYS value{ sizeof(value) };
+    return SystemParametersInfoW(SPI_GETSTICKYKEYS, sizeof(value), &value, 0) && (value.dwFlags & SKF_STICKYKEYSON);
+}
+void sys::SetStickyKeys(bool on) {
+    STICKYKEYS value{ sizeof(value) };
+    if (!SystemParametersInfoW(SPI_GETSTICKYKEYS, sizeof(value), &value, 0)) return;
+    if (on) value.dwFlags |= SKF_STICKYKEYSON; else value.dwFlags &= ~SKF_STICKYKEYSON;
+    SystemParametersInfoW(SPI_SETSTICKYKEYS, sizeof(value), &value, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::FilterKeys() {
+    FILTERKEYS value{ sizeof(value) };
+    return SystemParametersInfoW(SPI_GETFILTERKEYS, sizeof(value), &value, 0) && (value.dwFlags & FKF_FILTERKEYSON);
+}
+void sys::SetFilterKeys(bool on) {
+    FILTERKEYS value{ sizeof(value) };
+    if (!SystemParametersInfoW(SPI_GETFILTERKEYS, sizeof(value), &value, 0)) return;
+    if (on) value.dwFlags |= FKF_FILTERKEYSON; else value.dwFlags &= ~FKF_FILTERKEYSON;
+    SystemParametersInfoW(SPI_SETFILTERKEYS, sizeof(value), &value, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::ToggleKeys() {
+    TOGGLEKEYS value{ sizeof(value) };
+    return SystemParametersInfoW(SPI_GETTOGGLEKEYS, sizeof(value), &value, 0) && (value.dwFlags & TKF_TOGGLEKEYSON);
+}
+void sys::SetToggleKeys(bool on) {
+    TOGGLEKEYS value{ sizeof(value) };
+    if (!SystemParametersInfoW(SPI_GETTOGGLEKEYS, sizeof(value), &value, 0)) return;
+    if (on) value.dwFlags |= TKF_TOGGLEKEYSON; else value.dwFlags &= ~TKF_TOGGLEKEYSON;
+    SystemParametersInfoW(SPI_SETTOGGLEKEYS, sizeof(value), &value, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::MouseKeys() {
+    MOUSEKEYS value{ sizeof(value) };
+    return SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(value), &value, 0) && (value.dwFlags & MKF_MOUSEKEYSON);
+}
+void sys::SetMouseKeys(bool on) {
+    MOUSEKEYS value{ sizeof(value) };
+    if (!SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(value), &value, 0)) return;
+    if (on) value.dwFlags |= MKF_MOUSEKEYSON; else value.dwFlags &= ~MKF_MOUSEKEYSON;
+    SystemParametersInfoW(SPI_SETMOUSEKEYS, sizeof(value), &value, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::ShowSounds() {
+    BOOL value = FALSE;
+    return SystemParametersInfoW(SPI_GETSHOWSOUNDS, 0, &value, 0) && value != FALSE;
+}
+void sys::SetShowSounds(bool on) {
+    SystemParametersInfoW(SPI_SETSHOWSOUNDS, on ? TRUE : FALSE, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+bool sys::ClientAreaAnimations() {
+    BOOL value = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &value, 0) && value != FALSE;
+}
+void sys::SetClientAreaAnimations(bool on) {
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, on ? TRUE : FALSE, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+int sys::CaretWidth() {
+    UINT value = 1;
+    SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &value, 0);
+    return (int)value;
+}
+void sys::SetCaretWidth(int pixels) {
+    SystemParametersInfoW(SPI_SETCARETWIDTH, (UINT)std::clamp(pixels, 1, 20), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
 // ================= Usuários e impressoras
 std::vector<std::wstring> sys::LocalUsers() {
     std::vector<std::wstring> r;

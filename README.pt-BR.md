@@ -144,7 +144,7 @@ Ative em **Ajustes do Sistema > Apple Intelligence e Siri**: escolha um serviço
 1. Baixe o arquivo `WacOS-<date>.zip` na [versão mais recente](https://github.com/renzyxx/WacOS/releases/latest).
 2. Extraia-o em qualquer local e abra **`WacOSSetup.exe`**: um único aplicativo que instala, atualiza, modifica e desinstala o WacOS, no estilo do Instalador do macOS.
 
-O arquivo ZIP da versão inclui estas fontes, sons e cursores (eles não estão no repositório, e o `WacOSSetup.exe` não os baixa). Eles pertencem aos seus respectivos proprietários e não estão cobertos pela licença do WacOS (consulte [Licença](#licença)):
+Pacotes completos preparados em um PC podem incluir estas fontes, sons e cursores opcionais (eles não estão no repositório, e o `WacOSSetup.exe` não os baixa). Os lançamentos automáticos do GitHub Actions são pacotes de atualização montados com arquivos versionados: não incluem fontes/cursores instalados localmente, configurações pessoais ou mídias ausentes do repositório. O WacOS funciona sem esses extras. Eles pertencem aos seus respectivos proprietários e não estão cobertos pela licença do WacOS (consulte [Licença](#licença)):
 
 - **SF Pro e SF Mono**, fontes da Apple (pasta `fontes`; aplica-se a [licença da Apple](https://developer.apple.com/fonts/)). A instalação é opcional.
 - **Sons de alerta e interface do macOS**, da Apple (pasta `sons`). Eles são copiados junto com o WacOS.
@@ -176,7 +176,7 @@ Os aplicativos integrados mantêm os cantos das janelas desenhados pelo Windows,
 
 Novas versões são publicadas como lançamentos numerados (`build-N`). Em **Ajustes do Sistema > Geral > Atualização de Software**, o WacOS verifica o GitHub automaticamente, mostra a versão instalada, a versão mais recente e os commits que ainda não estão presentes na sua instalação. A opção **Atualizar Agora** abre o `WacOSSetup.exe`, que baixa o novo pacote, verifica seu SHA-256 com o valor publicado pelo GitHub e o instala (somente programas, ícones e sons são substituídos; suas configurações são mantidas).
 
-O GitHub Actions verifica se cada commit enviado para `main` é compilado corretamente.
+O GitHub Actions compila cada envio para qualquer branch e publica um lançamento numerado somente para atualização quando o envio é para `main`. O pacote automático contém os arquivos versionados, não fontes, cursores locais nem configurações pessoais; um pacote completo montado em um PC, com extras opcionais, é separado.
 
 ## É seguro?
 

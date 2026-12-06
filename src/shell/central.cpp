@@ -1,4 +1,4 @@
-﻿// Central de Controle no visual do macOS Sequoia: painel de vidro embaixo do ícone da barra de menus,
+// Central de Controle no visual do macOS Sequoia: painel de vidro embaixo do ícone da barra de menus,
 // com Wi-Fi/Bluetooth/AirDrop, Foco, Mission Control, Espelhamento de Tela, brilho, volume e o que está
 // tocando. Medidas tiradas de capturas do Sequoia (painel de 320 pt, blocos com 10 pt de margem).
 #include "shell.h"
@@ -76,6 +76,8 @@ struct State {
     std::wstring ssid;
     float volume = 0; bool mute = false;
     float bright = -1;           // -1: o monitor não aceita (DDC/CI)
+    bool hasBattery = false, batteryCharging = false;
+    int batteryPercent = 0;
     bool focus = false;
     int airdrop = 0;             // 0 desligado, 1 meus dispositivos, 2 todos
     std::wstring title, artist;  // tocando agora
@@ -84,11 +86,18 @@ struct State {
 } g_st;
 ID2D1Bitmap* g_art;
 
+const wchar_t* BatterySymbol(bool available, bool charging, int percent) {
+    if (!available) return L"battery.0percent";
+    if (charging) return L"battery.100percent.bolt";
+    return percent > 87 ? L"battery.100percent" : percent > 62 ? L"battery.75percent"
+         : percent > 37 ? L"battery.50percent" : percent > 12 ? L"battery.25percent" : L"battery.0percent";
+}
+
 wdr::Radio g_radio[2]{ nullptr, nullptr };
 std::atomic<bool> g_mediaBusy{ false };
 
 // ---- interação
-enum HitId { H_WIFI_BTN, H_WIFI, H_BT_BTN, H_BT, H_AIRDROP, H_FOCUS, H_MISSION, H_STAGE, H_MIRROR, H_DISPLAY, H_BRIGHT, H_SOUND, H_VOLUME, H_OUTPUT,
+enum HitId { H_WIFI_BTN, H_WIFI, H_BT_BTN, H_BT, H_AIRDROP, H_BATTERY, H_FOCUS, H_MISSION, H_STAGE, H_MIRROR, H_DISPLAY, H_BRIGHT, H_SOUND, H_VOLUME, H_OUTPUT,
              H_PLAY, H_NEXT, H_PREV, H_EDIT, H_DARK, H_SHOT, H_REMOVE, H_EXTRA,
              H_FOCUS_TEXT, H_DET_PANEL, H_DET_SWITCH, H_DET_ROW, H_DET_SET, H_NIGHT };  // Tahoe: módulos expandidos
 struct Hit { HitId id; D2D1_RECT_F r; int arg = -1; };  // arg: H_REMOVE/H_EXTRA = índice no layout
@@ -174,10 +183,11 @@ const Ctl CTLS[] = {
     { L"hdr", L"HDR", L"Tela e Brilho", 1, 1, L"sparkles", 0xE7F8 },
     { L"ajustestela", L"Ajustes de Tela", L"Tela e Brilho", 1, 1, L"display", 0xE7F8 },
     { L"bateria", L"Modo de Baixo Consumo", L"Bateria", 1, 1, L"battery.25", 0xE850 },
+    { L"bateria_nivel", L"Nível da Bateria", L"Bateria", 2, 1, L"battery.100percent", 0xE850 },
 };
 const int NCTLS = (int)(sizeof(CTLS) / sizeof(CTLS[0]));
 const Ctl* FindCtl(const std::wstring& id) { for (auto& c : CTLS) if (id == c.id) return &c; return nullptr; }
-const wchar_t* DEFAULT_LAYOUT = L"wifi|tocando|bluetooth|airdrop|organizador|espelhar|escuro|captura|foco|tela|som";
+const wchar_t* DEFAULT_LAYOUT = L"wifi|tocando|bluetooth|airdrop|organizador|espelhar|escuro|captura|bateria_nivel|foco|tela|som";
 // arrastando um controle (editando): a ordem de prévia (os outros abrem espaço) e onde ele está
 std::vector<std::wstring> g_preview;
 std::wstring g_dragId;
@@ -595,8 +605,13 @@ void ReadFastAgora() {  // só na thread do ReadFast: WLAN e áudio esperam serv
     if (IAudioEndpointVolume* v = Endpoint()) { v->GetMasterVolumeLevelScalar(&vol); v->GetMute(&mute); v->Release(); }
     bool focus = RegDw(PUSH, L"ToastEnabled", 1) == 0;
     int air = (int)RegDw(CDP, L"NearShareChannelUserAuthzPolicy", 0);
+    SYSTEM_POWER_STATUS power{};
+    bool hasBattery = GetSystemPowerStatus(&power) && !(power.BatteryFlag & 128) && power.BatteryFlag != 255 && power.BatteryLifePercent <= 100;
+    int batteryPercent = hasBattery ? power.BatteryLifePercent : 0;
+    bool batteryCharging = hasBattery && (power.BatteryFlag & 8) != 0;
     std::lock_guard<std::mutex> l(g_mx);
     g_st.ssid = ssid; g_st.volume = vol; g_st.mute = mute != FALSE; g_st.focus = focus; g_st.airdrop = air;
+    g_st.hasBattery = hasBattery; g_st.batteryPercent = batteryPercent; g_st.batteryCharging = batteryCharging;
 }
 void ReadFast() {  // leituras rápidas: ao abrir e a cada atualização; fora da interface, uma de cada vez
     if (g_fastPedidos.fetch_add(1) > 0) return;  // já há uma lendo: ela lê de novo no fim
@@ -1106,12 +1121,23 @@ void Paint() {
     Sym(dc, br, L"forward.fill", 0xE893, D2D1::RectF(med.right - 32, cy - 7, med.right - 12, cy + 7), ctl);
     g_hits.push_back({ H_PLAY, D2D1::RectF(med.right - 64, med.top, med.right - 38, med.bottom) });
     g_hits.push_back({ H_NEXT, D2D1::RectF(med.right - 38, med.top, med.right, med.bottom) });
-    // Editar controles
+    // Editar controles e bateria dividem o rodapé; a porcentagem não deixa o painel mais alto.
     y += BLOCK + G;
     D2D1_RECT_F ed = D2D1::RectF(M, y, M + EDIT, y + EDIT);
     Tile(dc, br, p, ed);
     Sym(dc, br, L"slider.horizontal.3", 0xE713, D2D1::RectF(ed.left + 11, ed.top + 12, ed.right - 11, ed.bottom - 12), p.text);
     g_hits.push_back({ H_EDIT, ed });
+    D2D1_RECT_F battery = D2D1::RectF(M + EDIT + G, y, PW - M, y + EDIT);
+    Tile(dc, br, p, battery);
+    D2D1_COLOR_F batteryColor = st.hasBattery && st.batteryPercent <= 20
+        ? D2D1::ColorF(0.88f, 0.14f, 0.16f, 1) : p.text;
+    Sym(dc, br, BatterySymbol(st.hasBattery, st.batteryCharging, st.batteryPercent), 0xE850,
+        D2D1::RectF(battery.left + 8, battery.top + 8, battery.left + 32, battery.bottom - 8), batteryColor);
+    Text(dc, br, Tr(L"Nível da Bateria"), D2D1::RectF(battery.left + 40, battery.top, battery.right - 8, battery.top + 20), g_tfSmall, p.text2);
+    std::wstring batteryValue = st.hasBattery ? std::to_wstring(st.batteryPercent) + L"%" : Tr(L"Sem bateria");
+    if (st.hasBattery) { batteryValue += L" · "; batteryValue += Tr(st.batteryCharging ? L"Carregando" : L"Na bateria"); }
+    Text(dc, br, batteryValue, D2D1::RectF(battery.left + 40, battery.top + 18, battery.right - 8, battery.bottom), g_tfBold, p.text);
+    g_hits.push_back({ H_BATTERY, battery });
 
     dc->PopLayer();
     layer->Release();
@@ -1482,6 +1508,18 @@ void PaintTahoe() {
         circleBtn(c, on ? cr - 1 : cr, on, sym, fb, onColor);
         g_hits.push_back({ id, D2D1::RectF(c.x - cr, c.y - cr, c.x + cr, c.y + cr), arg });
     };
+    auto batteryStatus = [&](D2D1_RECT_F r) {
+        piece(r, (r.bottom - r.top) / 2);
+        D2D1_COLOR_F iconColor = st.hasBattery && st.batteryPercent <= 20
+            ? D2D1::ColorF(1, 0.28f, 0.27f, 1) : st.hasBattery ? white : white2;
+        Sym(dc, br, BatterySymbol(st.hasBattery, st.batteryCharging, st.batteryPercent), 0xE850,
+            D2D1::RectF(r.left + 12, r.top + 19, r.left + 44, r.bottom - 19), iconColor);
+        Text(dc, br, Tr(L"Bateria"), D2D1::RectF(r.left + 52, r.top + 5, r.right - 8, r.top + 30), g_tfSmall, white2);
+        std::wstring level = st.hasBattery ? std::to_wstring(st.batteryPercent) + L"%" : Tr(L"Sem bateria");
+        Text(dc, br, level, D2D1::RectF(r.left + 52, r.top + 27, r.right - 8, r.bottom - 5), g_tfBold,
+             st.hasBattery && st.batteryPercent <= 20 ? iconColor : white);
+        g_hits.push_back({ H_BATTERY, r });
+    };
     auto nowPlaying = [&](D2D1_RECT_F med) {
         piece(med, 30);
         D2D1_RECT_F art = D2D1::RectF(med.left + 16, med.top + 14, med.left + 62, med.top + 60);
@@ -1713,6 +1751,7 @@ void PaintTahoe() {
         else if (id == L"tocando") nowPlaying(r);
         else if (id == L"tela") bar(r, Tr(L"Tela"), H_DISPLAY, H_BRIGHT, st.bright >= 0 ? st.bright : 1, L"sun.min", 0xE706, L"sun.max", 0xE706, false);
         else if (id == L"som") bar(r, Tr(L"Som"), H_SOUND, H_VOLUME, st.mute ? 0 : st.volume, L"speaker.fill", 0xE74F, L"speaker.wave.3.fill", 0xE767, true);
+        else if (id == L"bateria_nivel") batteryStatus(r);
         else if (id == L"mission") circle(r, H_MISSION, sl.c->sym, sl.c->fb, false, blue);
         else if (id == L"organizador") circle(r, H_STAGE, sl.c->sym, sl.c->fb, palco::On(), blue);  // aceso quando ligado
         else if (id == L"espelhar") circle(r, H_MIRROR, sl.c->sym, sl.c->fb, false, blue);
@@ -2311,6 +2350,7 @@ void Click(D2D1_POINT_2F p) {
     case H_BT: if (Tahoe()) { OpenDetail(D_BT, hit->r); Paint(); return; } OpenSettings(L"bluetooth"); return;
     case H_FOCUS_TEXT: OpenDetail(D_FOCO, hit->r); Paint(); return;
     case H_AIRDROP: Close(); shell::Abrir(L"open", L"ms-settings:crossdevice", nullptr, nullptr, SW_SHOWNORMAL); return;
+    case H_BATTERY: OpenSettings(L"energia"); return;
     case H_FOCUS: {  // Foco = notificações silenciadas
         DWORD v = st.focus ? 1 : 0;
         RegSetKeyValueW(HKEY_CURRENT_USER, PUSH, L"ToastEnabled", REG_DWORD, &v, sizeof(v));
