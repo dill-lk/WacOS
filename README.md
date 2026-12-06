@@ -185,8 +185,10 @@ Gemini and Groq have free plans that are enough to get started.
 2. Extract it anywhere and open **`WacOSSetup.exe`**: one app that installs, updates, changes and uninstalls WacOS,
    in the style of the macOS Installer.
 
-The release zip includes these fonts, sounds and cursors (they aren't in the repository, and `WacOSSetup.exe`
-doesn't download them). They belong to their owners and aren't covered by the WacOS license (see [License](#license)):
+Full packages prepared on a PC may include these optional fonts, sounds and cursors (they aren't in the repository,
+and `WacOSSetup.exe` doesn't download them). Automatic GitHub Actions releases are update packages built from tracked
+files; they omit locally installed fonts/cursors, personal settings, and media that isn't in the repository. The core
+WacOS works without those extras. These assets belong to their owners and aren't covered by the WacOS license (see [License](#license)):
 
 - **SF Pro and SF Mono**, Apple's fonts (`fontes` folder; [Apple's license](https://developer.apple.com/fonts/) applies).
   Installing them is optional.
@@ -230,8 +232,9 @@ rounded corners) should no longer leave a square frame around them.
 New versions are published as numbered releases (`build-N`). In **System Settings > General > Software Update**,
 WacOS checks GitHub on its own, shows the installed version, the latest one and the commits you don't have yet, and
 **Update Now** opens `WacOSSetup.exe`, which downloads the new package, checks its SHA-256 against the one GitHub
-publishes and installs it (only programs, icons and sounds are replaced; your settings stay).
-GitHub Actions checks that every commit to `main` builds.
+publishes and installs it (only programs, icons and available sounds are replaced; your settings stay).
+GitHub Actions builds every branch push and publishes a numbered update-only release for pushes to `main`. The automated package contains
+tracked files, not local fonts, cursors or personal settings; a full PC-prepared package with optional extras is separate.
 
 ## Is it safe?
 

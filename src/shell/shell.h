@@ -822,8 +822,8 @@ void GanchoPosicao(WINEVENTPROC fn, DWORD flags);
 void SoltarPosicao(WINEVENTPROC fn);
 }
 
-namespace leve {  // Modo leve (leve.cpp): PC fraco ou na bateria → sem vidro real, fosco mais barato, animações a ~60 quadros/s
-void Start();             // vigia tomada/bateria
-bool Atualizar();         // relê modo_leve, a bateria e o PC; true = mudou (quem chama recarrega o vidro)
+namespace leve {  // Modo leve (leve.cpp): PC fraco, bateria ou Economia de Energia → sem vidro real, fosco mais barato, animações a ~60 quadros/s
+void Start();             // vigia tomada/bateria e Economia de Energia do Windows
+bool Atualizar();         // relê modo_leve, bateria, economia e PC; true = mudou (quem chama recarrega o vidro)
 bool Ativo();             // pode ser lido de qualquer thread
 }

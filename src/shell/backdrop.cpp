@@ -1725,7 +1725,7 @@ void backdrop::Reload() {
     // modo jogo (jogo.cpp): o vidro real remontava o fundo a cada quadro do jogo atrás das peças; fica o vidro comum
     if (jogo::VidroPausado()) s.real = false;
     rg::g_semRitmo = shell::Setting(L"vidro_ritmo", L"1") == L"0";
-    // modo leve (leve.cpp: PC fraco ou na bateria): também sem o vidro real, e o fosco sem o desfoque extra (MakeFrost)
+    // modo leve (leve.cpp: PC fraco, bateria ou Economia de Energia): também sem o vidro real, e o fosco sem o desfoque extra (MakeFrost)
     leve::Atualizar();
     bool leveMudou = g_leveFosco != leve::Ativo();
     {   // issue #335: transparência do Windows ligou ou desligou (Economia de energia): o fosco é refeito
