@@ -24,21 +24,72 @@ function Pergunta($texto) { if ($Silencioso) { return $true }; (Read-Host "$text
 function Sair { if (-not $Silencioso) { Read-Host 'Enter para sair' }; exit }
 function Anota($linha) { Add-Content -Encoding utf8 $log ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $linha) }
 
+$delta = $null
+$deltaPath = Join-Path $src 'delta.json'
+if (Test-Path -LiteralPath $deltaPath) {
+    try {
+        $delta = Get-Content -LiteralPath $deltaPath -Raw -Encoding utf8 | ConvertFrom-Json
+        $formatType = if ($null -ne $delta.format) { $delta.format.GetType().FullName } else { '' }
+        $integerTypes = @('System.Byte', 'System.SByte', 'System.Int16', 'System.UInt16', 'System.Int32', 'System.UInt32', 'System.Int64', 'System.UInt64')
+        if ($formatType -notin $integerTypes -or $delta.format -ne 1 -or $delta.kind -ne 'delta' -or $delta.strategy -ne 'cumulative-from-base' -or
+            $delta.base.tag -notmatch '^build-\d+$' -or $delta.base.sha -notmatch '^[0-9a-fA-F]{40}$' -or
+            $delta.target.tag -notmatch '^build-\d+$' -or $delta.target.sha -notmatch '^[0-9a-fA-F]{40}$') {
+            throw 'manifesto delta.json incompleto ou incompatível'
+        }
+        $pacoteVersao = Join-Path $src 'bin\versao.txt'
+        if (-not (Test-Path -LiteralPath $pacoteVersao)) { throw 'falta bin\versao.txt no pacote delta' }
+        $linhasVersao = @(Get-Content -LiteralPath $pacoteVersao -Encoding utf8)
+        if ($linhasVersao.Count -lt 2 -or $linhasVersao[0].Trim() -ne $delta.target.tag -or
+            $linhasVersao[1].Trim() -ne $delta.target.sha) { throw 'versão do pacote não corresponde a delta.json' }
+    } catch {
+        Write-Host "Pacote de atualização inválido: $($_.Exception.Message)" -ForegroundColor Red
+        if (-not $Silencioso) { Read-Host 'Enter para sair' }
+        exit 1
+    }
+}
+if ($delta -and -not $Atualizar) {
+    Write-Host 'Este é um pacote delta de atualização. Use Atualizar Agora no WacOS já instalado; não é um instalador completo.' -ForegroundColor Yellow
+    if (-not $Silencioso) { Read-Host 'Enter para sair' }
+    exit 1
+}
+
 Write-Host ("WacOS - " + $(if ($Atualizar) { "atualizar`n" } else { "instalador`n" }))
 # Rodado do código-fonte (o "Code > Download ZIP" do GitHub): não tem os programas compilados. O pacote certo é o
 # WacOS.zip da página de versões (17/11/2026: no outro PC deu "Start-Process ... cannot find the file specified")
-if (-not (Test-Path (Join-Path $src '..\bin\WacOSShell.exe')) -and -not (Test-Path (Join-Path $src 'bin\WacOSShell.exe'))) {
+$pacoteTemShell = (Test-Path (Join-Path $src '..\bin\WacOSShell.exe')) -or (Test-Path (Join-Path $src 'bin\WacOSShell.exe'))
+if (-not $pacoteTemShell -and -not $delta) {
     Write-Host "Esta pasta é o código-fonte do WacOS, sem os programas compilados." -ForegroundColor Yellow
     Write-Host "This folder is the WacOS source code, without the compiled programs." -ForegroundColor Yellow
-    Write-Host "`nBaixe o WacOS.zip pronto em / Download the ready-made WacOS.zip from:"
-    Write-Host "  https://github.com/dill-lk/WacOS/releases/latest"
+    Write-Host "`nBaixe o pacote completo WacOS-<data>.zip em / Download the full WacOS-<date>.zip package from:"
+    Write-Host "  https://github.com/dill-lk/WacOS/releases"
+    Write-Host "Não use WacOS-Delta-*.zip aqui: esses pacotes são só para atualizar uma instalação existente."
     Write-Host "`nExtraia e rode o instalar.cmd de dentro dele. / Extract it and run instalar.cmd from inside it."
-    Start-Process 'https://github.com/dill-lk/WacOS/releases/latest' -ErrorAction SilentlyContinue
+    Start-Process 'https://github.com/dill-lk/WacOS/releases' -ErrorAction SilentlyContinue
     Sair
 }
 if ($Atualizar -and -not (Test-Path (Join-Path $dest 'bin\WacOSShell.exe')) -and -not $temVelho) {
     Write-Host "O WacOS ainda não está instalado neste PC ($dest). Use instalar.cmd."
     Sair
+}
+if ($Atualizar -and $delta) {
+    $instaladaVersao = Join-Path $dest 'bin\versao.txt'
+    if (-not (Test-Path -LiteralPath $instaladaVersao)) { throw "Este delta exige a instalação-base $($delta.base.tag); o WacOS instalado não tem versao.txt. Instale primeiro a versão-base completa." }
+    $instaladaLinhas = @(Get-Content -LiteralPath $instaladaVersao -Encoding utf8)
+    if ($instaladaLinhas.Count -lt 2) { throw 'A versão instalada não contém o SHA do commit. Instale primeiro a versão-base completa.' }
+    $atualTag = $instaladaLinhas[0].Trim()
+    $atualSha = $instaladaLinhas[1].Trim()
+    if ($atualSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'A instalação não contém um SHA de commit válido. Instale primeiro uma versão completa atualizada.' }
+    if ($atualTag -match '^build-(\d+)$') { $atualBuild = [int]$Matches[1] }
+    else { throw "Este delta exige a versão-base $($delta.base.tag); versão instalada desconhecida: $atualTag" }
+    if ($delta.base.tag -match '^build-(\d+)$') { $baseBuild = [int]$Matches[1] }
+    else { throw 'A versão-base declarada no delta é inválida.' }
+    if ($delta.target.tag -match '^build-(\d+)$') { $targetBuild = [int]$Matches[1] }
+    else { throw 'A versão-alvo declarada no delta é inválida.' }
+    if ($targetBuild -le $baseBuild) { throw 'A versão-alvo do delta precisa ser posterior à versão-base.' }
+    if ($atualBuild -lt $baseBuild) { throw "Este delta cumulativo parte de $($delta.base.tag), mas este PC tem $atualTag. Instale primeiro a versão-base completa." }
+    if ($atualBuild -gt $targetBuild) { throw "Este pacote ($($delta.target.tag)) é mais antigo que a versão instalada ($atualTag)." }
+    if ($atualBuild -eq $baseBuild -and $atualSha -ine $delta.base.sha) { throw 'A instalação tem o mesmo número da versão-base, mas pertence a outro commit.' }
+    if ($atualBuild -eq $targetBuild -and $atualSha -ine $delta.target.sha) { throw 'A instalação tem o mesmo número da versão-alvo, mas pertence a outro commit.' }
 }
 $shellAberto = [bool](Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue)
 $build = [Environment]::OSVersion.Version.Build

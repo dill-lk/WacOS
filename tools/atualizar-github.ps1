@@ -60,7 +60,8 @@ catch {
 $novo = $rel.tag_name
 $out.Add("novo=$novo")
 if ($rel.published_at) { $out.Add("data=$(([datetime]$rel.published_at).ToLocalTime().ToString('dd/MM/yyyy HH:mm'))") }
-if ($atual -and $atual -eq $novo) { Fim 'WacOS is up to date.' }
+$releaseSha = [string]$rel.target_commitish
+if ($atual -and $atual -eq $novo -and ($releaseSha -notmatch '^[0-9a-fA-F]{40}$' -or $atualSha -ieq $releaseSha)) { Fim 'WacOS is up to date.' }
 
 # what is missing: the commits between the installed version and the new one (else the release notes)
 $msgs = @()
@@ -79,24 +80,99 @@ Write-Host "Latest version: $novo"
 if ($msgs) { Write-Host 'What changes:'; $msgs | Select-Object -First 20 | ForEach-Object { Write-Host "  - $_" } }
 $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
 if (-not $asset) { Fim 'The latest release has no .zip package.' 8 }
+if ($asset.digest -match '^sha256:([0-9a-fA-F]{64})$') { $expectedSha = $Matches[1].ToUpperInvariant() }
+else { Fim 'The latest release has no valid SHA-256; refusing an unverifiable update.' 8 }
+$expectedSize = 0L
+try { if ($asset.size) { $expectedSize = [long]$asset.size } }
+catch { Fim 'The release reports an invalid package size.' 8 }
+if ($expectedSize -lt 0) { Fim 'The release reports an invalid package size.' 8 }
 $tmp = Join-Path $env:TEMP ('wacos-atualizar-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $zip = Join-Path $tmp $asset.name
-Write-Host "Downloading $($asset.name)$(if ($asset.size) { " ($([math]::Round($asset.size / 1MB)) MB)" })..."
+Write-Host "Downloading $($asset.name)$(if ($expectedSize) { " ($([math]::Round($expectedSize / 1048576)) MB)" })..."
 $dh = $h.Clone(); $dh['Accept'] = 'application/octet-stream'
 $ProgressPreference = 'SilentlyContinue'  # the PowerShell progress bar makes downloads very slow
-Invoke-WebRequest -UseBasicParsing -Headers $dh -Uri $asset.url -OutFile $zip
-# the package must be exactly the one GitHub published (the release lists its SHA-256 as "digest")
-if ($asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $Matches[1].ToUpper()) { Remove-Item $tmp -Recurse -Force; Fim 'The download does not match the published package (SHA-256). Nothing was installed.' 8 }
-    Write-Host 'SHA-256 checked.'
+try {
+    Invoke-WebRequest -UseBasicParsing -Headers $dh -Uri $asset.url -OutFile $zip
+    $download = Get-Item -LiteralPath $zip
+    if ($download.Length -le 0) { throw 'The downloaded file is empty.' }
+    if ($expectedSize -gt 0 -and $download.Length -ne $expectedSize) { throw "Expected $expectedSize bytes but received $($download.Length)." }
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expectedSha) { throw 'SHA-256 does not match the release asset.' }
+} catch {
+    $downloadError = $_.Exception.Message
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Fim "The download did not pass integrity checks: $downloadError Nothing was installed." 8
 }
+Write-Host 'SHA-256 and package size checked.'
 Write-Host 'Extracting...'
-Expand-Archive $zip (Join-Path $tmp 'pacote') -Force
-$script = Get-ChildItem (Join-Path $tmp 'pacote') -Recurse -Filter instalar.ps1 | Select-Object -First 1
-if (-not $script) { Fim 'The package has no instalar.ps1.' 8 }
+$packageDir = Join-Path $tmp 'pacote'
+try {
+    Expand-Archive -LiteralPath $zip -DestinationPath $packageDir -Force
+    $script = Get-ChildItem -LiteralPath $packageDir -Recurse -File -Filter instalar.ps1 | Select-Object -First 1
+    if (-not $script) { throw 'The package has no instalar.ps1.' }
+    $packageRoot = $script.Directory.FullName
+    $versionFile = Join-Path $packageRoot 'bin\versao.txt'
+    if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) { throw 'The package has no bin\versao.txt.' }
+    $packageVersion = @(Get-Content -LiteralPath $versionFile -Encoding utf8)
+    if ($packageVersion.Count -lt 2) { throw 'The package version metadata is incomplete.' }
+    $packageTag = $packageVersion[0].Trim()
+    $packageSha = $packageVersion[1].Trim()
+    if ($packageTag -ne $novo -or $packageSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'The package tag or commit SHA is invalid or does not match the release.' }
+    $releaseSha = [string]$rel.target_commitish
+    if ($releaseSha -match '^[0-9a-fA-F]{40}$' -and $packageSha -ine $releaseSha) { throw 'The package commit SHA does not match the release target.' }
+    $deltaPath = Join-Path $packageRoot 'delta.json'
+    if (Test-Path -LiteralPath $deltaPath -PathType Leaf) {
+        $delta = Get-Content -LiteralPath $deltaPath -Raw -Encoding utf8 | ConvertFrom-Json
+        $formatType = if ($null -ne $delta.format) { $delta.format.GetType().FullName } else { '' }
+        $integerTypes = @('System.Byte', 'System.SByte', 'System.Int16', 'System.UInt16', 'System.Int32', 'System.UInt32', 'System.Int64', 'System.UInt64')
+        if ($formatType -notin $integerTypes -or $delta.format -ne 1 -or $delta.kind -ne 'delta' -or $delta.strategy -ne 'cumulative-from-base') {
+            throw 'The delta manifest format or strategy is invalid.'
+        }
+        $baseTag = [string]$delta.base.tag; $targetTag = [string]$delta.target.tag
+        $baseSha = [string]$delta.base.sha; $targetSha = [string]$delta.target.sha
+        if ($baseTag -match '^build-(\d+)$') { $baseBuild = [int]$Matches[1] }
+        else { throw 'The delta base tag is invalid.' }
+        if ($targetTag -match '^build-(\d+)$') { $targetBuild = [int]$Matches[1] }
+        else { throw 'The delta target tag is invalid.' }
+        if ($targetBuild -le $baseBuild -or $targetTag -ne $novo -or
+            $baseSha -notmatch '^[0-9a-fA-F]{40}$' -or $targetSha -notmatch '^[0-9a-fA-F]{40}$' -or
+            $targetSha -ine $packageSha) { throw 'The delta base/target metadata does not match the package.' }
+if ($atual -notmatch '^build-(\d+)$') { throw 'The installed version tag is missing or invalid.' }
+        $installedBuild = [int]$Matches[1]
+        if ($atualSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'The installed commit SHA is missing or invalid.' }
+        if ($installedBuild -lt $baseBuild -or $installedBuild -gt $targetBuild) { throw 'This delta is not compatible with the installed build.' }
+        if (($installedBuild -eq $baseBuild -and $atualSha -ine $baseSha) -or
+            ($installedBuild -eq $targetBuild -and $atualSha -ine $targetSha)) { throw 'The installed commit does not match the delta base or target.' }
+    } else {
+        $installedVersion = $null; $packageVersionNumber = $null
+        if ($atual -match '^build-(\d+)(?:\.(\d+))?$') {
+            $minor = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+            $installedVersion = [version]::new([int]$Matches[1], $minor)
+        }
+        if ($packageTag -match '^build-(\d+)(?:\.(\d+))?$') {
+            $minor = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+            $packageVersionNumber = [version]::new([int]$Matches[1], $minor)
+        }
+        if ($installedVersion -and $packageVersionNumber -and $packageVersionNumber -lt $installedVersion) { throw 'The full package is older than the installed version.' }
+    }
+} catch {
+    $packageError = $_.Exception.Message
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Fim "The downloaded package is invalid: $packageError Nothing was installed." 8
+}
+Write-Host 'Package and delta metadata checked.'
 Write-Host 'Installing (only the files that changed; WacOS closes and reopens by itself)...'
 # in this same PowerShell, no second PowerShell started on the downloaded file
 & $script.FullName -Atualizar -Silencioso
+try {
+    $installedAfter = @(Get-Content -LiteralPath $vf -Encoding utf8)
+    if ($installedAfter.Count -lt 2 -or $installedAfter[0].Trim() -ne $packageTag -or $installedAfter[1].Trim() -ine $packageSha) {
+        throw 'The installed version does not match the verified package target.'
+    }
+} catch {
+    $installError = $_.Exception.Message
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Fim "The installer did not complete the verified update: $installError" 8
+}
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Fim "Done: WacOS $novo installed."
