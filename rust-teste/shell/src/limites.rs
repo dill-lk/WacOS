@@ -37,9 +37,6 @@ fn candidate(h: HWND) -> bool {
         if !IsWindow(h).as_bool() || GetAncestor(h, GA_ROOT) != h || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
             return false;
         }
-        if crate::janelas::fora_de_tudo(h) {
-            return false; // pedido de 02/12/2026: o WacOS não toca nesses programas
-        }
         let st = GetWindowLongW(h, GWL_STYLE) as u32;
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
         if st & WS_CHILD.0 != 0 || ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0) != 0 {

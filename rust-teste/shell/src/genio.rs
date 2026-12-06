@@ -1088,7 +1088,7 @@ fn start(h: HWND, slot: RECT, restore: bool) {
 }
 fn wanted(h: HWND) -> bool {
     unsafe {
-        if h.0.is_null() || apps::is_shell_window(h) || GetAncestor(h, GA_ROOT) != h || crate::janelas::fora_de_tudo(h) {
+        if h.0.is_null() || apps::is_shell_window(h) || GetAncestor(h, GA_ROOT) != h {
             return false;
         }
         let st = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);

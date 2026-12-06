@@ -86,11 +86,8 @@ static ALT_TAB_SEMPRE: AtomicBool = AtomicBool::new(true);
 static SIRI_PRONTA: AtomicBool = AtomicBool::new(false);
 /// último aviso que o gancho do teclado recebeu (GetTickCount): o vigia compara com o Raw Input
 static GANCHO_VISTO: AtomicU32 = AtomicU32::new(0);
-/// a tecla Windows física chega como F13 (Scancode Map ligado em Ajustes > Teclado)
-static TECLA_F13: AtomicBool = AtomicBool::new(false);
 fn update_keyboard_remap() {
     crate::teclas::recarregar(); // issue #568: os atalhos escolhidos em Ajustes > Teclado
-    TECLA_F13.store(shell::setting("tecla_win_f13", "0") == "1", Ordering::Relaxed);
     SWAP_LEFT_MODS.store(shell::setting("trocar_alt_ctrl_esquerdos", "0") == "1", Ordering::Relaxed);
     MAC_SPACE_KEYS.store(shell::setting("atalhos_espaco_mac", "0") == "1", Ordering::Relaxed);
     let stop = shell::setting("parar_mapeamentos_externos", "0") == "1";
@@ -212,11 +209,6 @@ struct Kb {
     spot_segura: bool,
     mac_key_vk: u32,
     cap_key: u32,
-    /// o Win desceu com o Launchpad/Spotlight aberto: nem o descer nem o soltar foram para o Windows
-    win_engolido: bool,
-    /// pedido de 02/12/2026: o Win desceu e o Windows ainda não o viu (o Shell segura a tecla; só a repassa se vier uma
-    /// combinação do Windows). Sem o Win descendo no Windows, não há Iniciar para abrir no soltar
-    win_segurado: bool,
 }
 static KB: Global<Option<Kb>> = Global::new(None);
 fn kb() -> &'static mut Kb {
@@ -253,9 +245,7 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         return next();
     }
     let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
-    // pedido de 02/12/2026: com a tecla Windows trocada por F13 no registro (Scancode Map), o F13 físico é o Win do WacOS
-    // e o Windows nunca recebe um Win de verdade (sem Iniciar); combinações do Windows ganham um Win injetado
-    let vk = if k.vkCode == 0x7C && TECLA_F13.load(Ordering::Relaxed) { VK_LWIN.0 as u32 } else { k.vkCode };
+    let vk = k.vkCode;
     let down = w.0 == WM_KEYDOWN as usize || w.0 == WM_SYSKEYDOWN as usize;
     let ours = k.dwExtraInfo == KEY_MARK;
     if remap_mac_keyboard(k, down) {
@@ -337,7 +327,7 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let is = |v: VIRTUAL_KEY| vk == v.0 as u32;
     let win = full && (is(VK_LWIN) || is(VK_RWIN));
     // issue #60: o "soltar" do Win às vezes não passa por aqui (UAC, Ctrl+Alt+Del): vale o estado real
-    if !win && st.win_down && !st.win_segurado && !down_now(VK_LWIN) && !down_now(VK_RWIN) {
+    if !win && st.win_down && !down_now(VK_LWIN) && !down_now(VK_RWIN) {
         st.win_down = false;
         st.cap_key = 0;
         st.mac_key_vk = 0;
@@ -378,42 +368,18 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         // antes do Win: o Windows não vê um Win "sozinho" e o Iniciar não abre
         if down {
             if !st.win_down {
-                // o 2º toque do Win, o que fecha o Launchpad/Spotlight (build-65): o Win que descia para o Windows com o
-                // nosso painel na frente e o painel fechando no soltar abria também o Iniciar. Com o painel aberto, o Win
-                // inteiro fica com o Shell (o Windows não o vê, então não tem Iniciar para abrir)
-                let painel = crate::launchpad::is_open() || crate::spotlight::is_open();
-                *st = Kb { win_down: true, win_combo: mods(), win_vk: vk, win_at: k.time, cap_key: st.cap_key, mac_key_vk: st.mac_key_vk, spot_segura: st.spot_segura, win_engolido: painel, ..Default::default() };
-            }
-            if st.win_engolido {
-                return LRESULT(1);
-            }
-            if k.vkCode == 0x7C {
-                st.win_segurado = true; // o F13 não vai ao Windows; vira Win só se vier uma combinação do Windows
-                return LRESULT(1);
+                *st = Kb { win_down: true, win_combo: mods(), win_vk: vk, win_at: k.time, cap_key: st.cap_key, mac_key_vk: st.mac_key_vk, spot_segura: st.spot_segura, ..Default::default() };
             }
             return next();
         }
         if st.win_down {
             st.win_down = false;
-            if st.win_engolido || st.win_segurado {
-                // o Windows nunca viu este Win: basta engolir o soltar (sem Iniciar, sem a tecla muda)
-                st.win_segurado = false;
-                let ja_fechou = GetTickCount().wrapping_sub(crate::shell::FECHADO_PELO_WIN.load(Ordering::Relaxed)) < 700;
-                if !ja_fechou && !st.win_combo && k.time.wrapping_sub(st.win_at) <= 1000 {
-                    dispara_acao(crate::teclas::win_sozinha());
-                }
-                return LRESULT(1);
-            }
             if !st.win_combo && k.time.wrapping_sub(st.win_at) <= 1000 {
                 // sozinha: a ação escolhida em Ajustes > Teclado (padrão: Launchpad; issue #568 pediu o Spotlight)
                 dispara_acao(crate::teclas::win_sozinha());
             }
             // combinação que foi para o Windows (Win+V, Win+.): ele mesmo não abre o Iniciar (issue #27)
             if st.win_passed && !st.win_eaten {
-                if k.vkCode == 0x7C {
-                    inject(VK_LWIN.0 as u32, true); // o Win injetado na combinação sobe; o F13 não vai ao Windows
-                    return LRESULT(1);
-                }
                 return next();
             }
             inject(0xE8, false);
@@ -621,17 +587,10 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         post(WM_APP_WINKEY, vk as usize, 0); // sem o Explorador ninguém trata o Win+R
         return LRESULT(1);
     }
-    if st.win_down && down && (!st.win_combo || st.win_segurado) {
+    if st.win_down && down && !st.win_combo {
         // combinação do Windows: a tecla Win já foi para ele; esta segue também
         st.win_combo = true;
         st.win_passed = true;
-        if st.win_segurado {
-            // o Win segurado vai agora ao Windows, antes desta tecla (Win+V, Win+L, Win+.), na ordem certa
-            st.win_segurado = false;
-            inject(st.win_vk, false);
-            inject(vk, false);
-            return LRESULT(1);
-        }
     }
     next()
 }
@@ -688,15 +647,15 @@ fn frente_elevada() -> Option<String> {
         let _ = QueryFullProcessImageNameW(ph, PROCESS_NAME_WIN32, PWSTR(nome.as_mut_ptr()), &mut n);
         let exe = String::from_utf16_lossy(&nome[..n as usize]).rsplit('\\').next().unwrap_or("").to_string();
         let mut tok = HANDLE::default();
-        let elevado = if comum::windows::Win32::System::Threading::OpenProcessToken(ph, comum::windows::Win32::Security::TOKEN_QUERY, &mut tok).is_ok() {
+        let mut elevado = false;
+        if comum::windows::Win32::System::Threading::OpenProcessToken(ph, comum::windows::Win32::Security::TOKEN_QUERY, &mut tok).is_ok() {
             let mut e = comum::windows::Win32::Security::TOKEN_ELEVATION::default();
             let mut got = 0u32;
-            let r = comum::windows::Win32::Security::GetTokenInformation(tok, comum::windows::Win32::Security::TokenElevation, Some(&mut e as *mut _ as *mut _), 4, &mut got).is_ok() && e.TokenIsElevated != 0;
+            elevado = comum::windows::Win32::Security::GetTokenInformation(tok, comum::windows::Win32::Security::TokenElevation, Some(&mut e as *mut _ as *mut _), 4, &mut got).is_ok() && e.TokenIsElevated != 0;
             let _ = CloseHandle(tok);
-            r
         } else {
-            GetLastError() == ERROR_ACCESS_DENIED // a ficha de um elevado não abre daqui
-        };
+            elevado = GetLastError() == ERROR_ACCESS_DENIED; // a ficha de um elevado não abre daqui
+        }
         let _ = CloseHandle(ph);
         elevado.then_some(exe)
     }
@@ -705,69 +664,6 @@ fn frente_elevada() -> Option<String> {
 /// que demora mais que o LowLevelHooksTimeout UMA vez, sem avisar, e daí em diante o Alt+Tab e a tecla Windows eram dele
 /// até reiniciar o Shell. A mesma thread recebe o Raw Input do teclado (chega mesmo com outro app na frente): tecla
 /// apertada que chega aqui sem ter passado pelo gancho = gancho fora; ele é posto de novo e o log diz o porquê.
-static WIN_SOZINHO: AtomicBool = AtomicBool::new(false);
-static ULTIMO_WIN: AtomicU32 = AtomicU32::new(0);
-/// o Launchpad/Spotlight estava aberto quando o Win desceu: esse Win era para fechar, não para abrir de novo
-static PAINEL_NO_WIN: AtomicBool = AtomicBool::new(false);
-/// pedido de 02/12/2026 ("remova o atalho do próprio Windows para abrir o Iniciar"): com a tecla Windows do WacOS, o
-/// Iniciar/Pesquisa do Windows que vier à frente até 1,5 s depois de um Win sozinho é fechado na hora; se nem o
-/// Launchpad nem o Spotlight abriu (o gancho não viu a tecla), a ação do Win é feita aqui
-/// pedido de 02/12/2026: no modo escuro de apps do Windows, o Painel de Controle NVIDIA marca o diálogo da lista "Select a
-/// Task" (filho #32770) como janela em camadas e nunca lhe dá opacidade, e ele sai todo preto. Dar opacidade total a esses
-/// filhos em camadas faz a lista aparecer (testado: SetLayeredWindowAttributes de fora funciona)
-unsafe fn conserta_nvidia(top: HWND) {
-    unsafe extern "system" fn filho(h: HWND, _: LPARAM) -> BOOL {
-        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-        let st = GetWindowLongW(h, GWL_STYLE) as u32;
-        if ex & WS_EX_LAYERED.0 != 0 && st & WS_CHILD.0 != 0 {
-            let (mut k, mut a, mut f) = (COLORREF(0), 0u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
-            if GetLayeredWindowAttributes(h, Some(&mut k), Some(&mut a), Some(&mut f)).is_err() || (f.0 & LWA_ALPHA.0 != 0 && a == 0) {
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
-                let _ = RedrawWindow(h, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
-            }
-        }
-        TRUE
-    }
-    let _ = EnumChildWindows(top, Some(filho), LPARAM(0));
-}
-unsafe extern "system" fn iniciar_evento(_: HWINEVENTHOOK, _ev: u32, h: HWND, obj: i32, _: i32, _: u32, _: u32) {
-    if obj != 0 || h.0.is_null() {
-        return;
-    }
-    {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        if crate::apps::exe_of_pid(pid).to_lowercase().ends_with("nvcplui.exe") {
-            conserta_nvidia(h);
-            let hh = h.0 as isize;
-            std::thread::spawn(move || {
-                for _ in 0..3 {
-                    std::thread::sleep(std::time::Duration::from_millis(700)); // a lista é criada um pouco depois
-                    conserta_nvidia(HWND(hh as *mut _));
-                }
-            });
-            return;
-        }
-    }
-    if !FULL_HOOK.load(Ordering::Relaxed) {
-        return;
-    }
-    if GetTickCount().wrapping_sub(ULTIMO_WIN.load(Ordering::Relaxed)) > 1500 {
-        return;
-    }
-    let mut pid = 0u32;
-    GetWindowThreadProcessId(h, Some(&mut pid));
-    let exe = crate::apps::exe_of_pid(pid).to_lowercase();
-    if !(exe.ends_with("startmenuexperiencehost.exe") || exe.ends_with("searchhost.exe")) {
-        return;
-    }
-    ULTIMO_WIN.store(0, Ordering::Relaxed);
-    log_fora("teclado: o Iniciar/Pesquisa do Windows abriu com o Win; fechado".into());
-    crate::spotlight::fecha_iniciar_windows();
-    if !PAINEL_NO_WIN.load(Ordering::Relaxed) && !crate::launchpad::is_open() && !crate::spotlight::is_open() {
-        dispara_acao(crate::teclas::win_sozinha());
-    }
-}
 unsafe extern "system" fn vigia_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     if m != WM_INPUT {
         return DefWindowProcW(h, m, w_, l);
@@ -784,22 +680,6 @@ unsafe extern "system" fn vigia_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> 
     }
     let kb = ri.data.keyboard;
     let solta = kb.Flags as u32 & RI_KEY_BREAK != 0;
-    // pedido de 02/12/2026: o Win sozinho (desceu e subiu sem outra tecla), visto pelo Raw Input mesmo quando o gancho não
-    // o viu. O vigia do Iniciar (iniciar_evento) fecha o Iniciar/Pesquisa do Windows que abrir logo depois dele
-    if kb.VKey != 0xFF && kb.VKey != 0xE8 {
-        let e_win = kb.VKey == VK_LWIN.0 || kb.VKey == VK_RWIN.0;
-        if e_win && !solta {
-            if !WIN_SOZINHO.swap(true, Ordering::Relaxed) {
-                PAINEL_NO_WIN.store(crate::launchpad::is_open() || crate::spotlight::is_open(), Ordering::Relaxed);
-            }
-        } else if e_win && solta {
-            if WIN_SOZINHO.swap(false, Ordering::Relaxed) {
-                ULTIMO_WIN.store(GetTickCount(), Ordering::Relaxed);
-            }
-        } else if !solta {
-            WIN_SOZINHO.store(false, Ordering::Relaxed);
-        }
-    }
     // teclas falsas (0xFF) e as nossas injetadas (a tecla muda 0xE8) não contam
     if solta || kb.VKey == 0xFF || kb.VKey == 0xE8 || ri.header.hDevice.0.is_null() {
         return DefWindowProcW(h, m, w_, l);
@@ -836,12 +716,7 @@ unsafe extern "system" fn vigia_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> 
         VISTO_NA_1A.store(visto, Ordering::Relaxed);
     }
     let f = FALTAS.fetch_add(1, Ordering::Relaxed) + 1;
-    // build-65: o Win físico que não passou pelo gancho vai inteiro para o Windows e abre o Iniciar junto com o
-    // Launchpad/Spotlight; quem só aperta o Win nunca chegava às 8 teclas: um Win perdido já repõe (a cada 10 s no máximo)
-    let win = kb.VKey == VK_LWIN.0 || kb.VKey == VK_RWIN.0;
-    let morto = (f >= 8 && t.wrapping_sub(FALTA_DESDE.load(Ordering::Relaxed)) >= 2000 && agora.wrapping_sub(ULT_POS.load(Ordering::Relaxed)) > 30000)
-        || (win && agora.wrapping_sub(ULT_POS.load(Ordering::Relaxed)) > 10000);
-    if morto {
+    if f >= 8 && t.wrapping_sub(FALTA_DESDE.load(Ordering::Relaxed)) >= 2000 && agora.wrapping_sub(ULT_POS.load(Ordering::Relaxed)) > 30000 {
         ULT_POS.store(agora, Ordering::Relaxed);
         FALTAS.store(0, Ordering::Relaxed);
         poe_gancho();
@@ -854,15 +729,6 @@ fn key_thread() {
     shell::thread_de_gancho();
     poe_gancho();
     unsafe {
-        // o vigia do Iniciar do Windows (pedido de 02/12/2026) numa thread só dele: a cada troca de janela da frente ele
-        // pergunta o programa dela, e isso na thread do gancho do teclado o atrasava (o Windows pulava a tecla seguinte)
-        std::thread::spawn(|| {
-            let _ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(iniciar_evento), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-            let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).as_bool() {
-                DispatchMessageW(&m);
-            }
-        });
         let hi = GetModuleHandleW(None).map(|m| HINSTANCE(m.0)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(vigia_proc), hInstance: hi, lpszClassName: w!("ShellVigiaTeclado"), ..Default::default() });
         if let Ok(v) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("ShellVigiaTeclado"), w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, HWND_MESSAGE, None, hi, None) {
