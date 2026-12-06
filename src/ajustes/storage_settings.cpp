@@ -2,6 +2,7 @@
 #include "ajustes.h"
 #include "../comum/idioma.h"
 #include <shlobj.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <algorithm>
 #include <climits>
@@ -123,8 +124,8 @@ bool StillEligible(const Candidate& file, ULONGLONG cutoff) {
 RecycleBinInfo QueryRecycleBin() {
     SHQUERYRBINFO info{ sizeof(info) };
     if (FAILED(SHQueryRecycleBinW(nullptr, &info))) return {};
-    return { true, (ULONGLONG)std::max<LONGLONG>(0, info.i64NumItems),
-             (ULONGLONG)std::max<LONGLONG>(0, info.i64Size) };
+    return { true, (ULONGLONG)std::max<LONGLONG>(LONGLONG{ 0 }, info.i64NumItems),
+             (ULONGLONG)std::max<LONGLONG>(LONGLONG{ 0 }, info.i64Size) };
 }
 
 bool EmptyRecycleBin() {

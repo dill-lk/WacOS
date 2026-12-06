@@ -1109,7 +1109,7 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
         } else DrawUpDown(c, right - 4, cy, text2);
         float w = TextWidth(v, g_tfBody);
         g_tfBody->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        float gap = g_tahoe ? 6 : 0;  // o círculo é mais largo que as setinhas
+        float gap = g_tahoe ? 6.0f : 0.0f;  // o círculo é mais largo que as setinhas
         aj::Text(c, v, D2D1::RectF(right - 16 - gap - std::min(w, 260.f) - 2, rr.top, right - 14 - gap, rr.bottom), g_tfBody, text);
         g_tfBody->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         g_hits.push_back({ H_POPUP, D2D1::RectF(right - 30 - w, rr.top, right + 6, rr.bottom), gi, ri });
@@ -1308,7 +1308,7 @@ void DrawSidebar(aj::Ctx& c, const Pal& pal, float H) {
 // ================= Folha (sheet)
 D2D1_RECT_F SheetRect() {
     auto s = ClientDip();
-    float w = 300, h = g_sheet.message.empty() ? 150 : 180;
+    float w = 300.0f, h = g_sheet.message.empty() ? 150.0f : 180.0f;
     float cx = SIDE_W + (s.width - SIDE_W) / 2;
     return D2D1::RectF(cx - w / 2, TOOL_H, cx + w / 2, TOOL_H + h);
 }
@@ -1866,7 +1866,7 @@ void Render() {
     }
     auto chev = [&](float cx, bool left, bool on) {
         br->SetColor(on ? pal.text2 : pal.text3);
-        float d = left ? 1 : -1;
+        float d = left ? 1.0f : -1.0f;
         Line(dc, br, cx + 2.5f * d, 25 - 6, cx - 2.5f * d, 25, 1.7f);
         Line(dc, br, cx - 2.5f * d, 25, cx + 2.5f * d, 25 + 6, 1.7f);
     };
