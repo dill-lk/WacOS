@@ -753,10 +753,10 @@ static void DoUninstall() {
 }
 
 // ============================================================ GitHub (versão nova)
-struct Release { wstring tag, date, url, sha; std::vector<wstring> notes; ULONGLONG size = 0; };
+struct Release { wstring tag, date, url, sha, targetSha; std::vector<wstring> notes; ULONGLONG size = 0; };
 static Release g_rel; static wstring g_relErr;
 static DWORD g_httpCode;  // status da última resposta (0 = sem conexão)
-static std::string HttpGet(const wstring& host, const wstring& path, const wchar_t* accept, const wstring& outFile = L"", std::function<void(ULONGLONG, ULONGLONG)> prog = {}) {
+static std::string HttpGet(const wstring& host, const wstring& path, const wchar_t* accept, const wstring& outFile = L"", std::function<void(ULONGLONG, ULONGLONG)> prog = {}, ULONGLONG expectedSize = 0) {
     std::string body; g_httpCode = 0;
     HINTERNET s = WinHttpOpen(L"WacOS-Setup/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return body;
@@ -777,18 +777,22 @@ static std::string HttpGet(const wstring& host, const wstring& path, const wchar
                 if (f == INVALID_HANDLE_VALUE) { WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); WinHttpCloseHandle(s); return body; }
             }
             std::vector<char> buf(1 << 16); ULONGLONG got = 0; DWORD n = 0;
-            bool escreveu = true;
-            while (WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &n) && n) {
+            bool escreveu = true, leu = true;
+            for (;;) {
+                n = 0;
+                if (!WinHttpReadData(r, buf.data(), (DWORD)buf.size(), &n)) { leu = false; break; }
+                if (!n) break;  // EOF limpo; erro de leitura não é um download completo
                 if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; if (!WriteFile(f, buf.data(), n, &w, nullptr) || w != n) { escreveu = false; break; } } else body.append(buf.data(), n);
-                got += n; if (prog) prog(got, total);
+                got += n; if (prog) prog(got, total ? total : expectedSize);
             }
             if (f != INVALID_HANDLE_VALUE) {
-                CloseHandle(f);
-                // Conexão que caiu no meio terminava o laço como se o download tivesse acabado: sem o SHA-256 publicado,
-                // o pacote cortado seguia para a instalação. Só vale inteiro (o tamanho do Content-Length) e gravado.
-                if (escreveu && (!total || got == total)) body = "ok";
+                if (!CloseHandle(f)) escreveu = false;
+                // Use o tamanho publicado na API when present, and also honor Content-Length when supplied.
+                const bool tamanhoOk = (!expectedSize || got == expectedSize) && (!total || got == total) &&
+                                       (!expectedSize || !total || expectedSize == total);
+                if (leu && escreveu && tamanhoOk && got > 0) body = "ok";
                 else DeleteFileW(outFile.c_str());
-            }
+            } else if (!leu) body.clear();
         }
     }
     if (r) WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); WinHttpCloseHandle(s);
@@ -809,6 +813,95 @@ static wstring JsonStr(const std::string& j, const std::string& key, size_t from
     flush();
     if (!w.empty() && w[0] == 0xFEFF) w.erase(0, 1);
     if (at) *at = p; return w;
+}
+static bool BuildNumber(const wstring& tag, unsigned long long& number) {
+    if (tag.size() <= 6 || tag.compare(0, 6, L"build-") != 0) return false;
+    number = 0;
+    for (size_t i = 6; i < tag.size(); i++) {
+        if (tag[i] < L'0' || tag[i] > L'9') return false;
+        unsigned digit = (unsigned)(tag[i] - L'0');
+        if (number > (~0ull - digit) / 10) return false;
+        number = number * 10 + digit;
+    }
+    return true;
+}
+static bool IsSha1(const wstring& sha) {
+    if (sha.size() != 40) return false;
+    for (wchar_t c : sha) if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'))) return false;
+    return true;
+}
+static bool IsSha256(const wstring& sha) {
+    if (sha.size() != 64) return false;
+    for (wchar_t c : sha) if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'))) return false;
+    return true;
+}
+static bool JsonUInt(const std::string& json, const char* key, unsigned long long& value) {
+    size_t p = json.find(std::string("\"") + key + "\"");
+    if (p == std::string::npos || (p = json.find(':', p)) == std::string::npos) return false;
+    p++;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) p++;
+    if (p == json.size() || json[p] < '0' || json[p] > '9') return false;
+    value = 0;
+    do {
+        unsigned digit = (unsigned)(json[p] - '0');
+        if (value > (~0ull - digit) / 10) return false;
+        value = value * 10 + digit;
+        p++;
+    } while (p < json.size() && json[p] >= '0' && json[p] <= '9');
+    return p == json.size() || json[p] == ',' || json[p] == '}' ||
+           json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n';
+}
+static bool VersionDetails(const wstring& root, wstring& tag, wstring& sha) {
+    auto lines = Lines(ReadText(root + L"\\bin\\versao.txt"));
+    if (lines.size() < 2) return false;
+    tag = Trim(lines[0]); sha = Lower(Trim(lines[1]));
+    return IsSha1(sha);
+}
+static bool ValidateDeltaPackage(const wstring& root, const wstring& releaseTag, wstring& reason) {
+    std::string json = ToUtf8(ReadText(root + L"\\delta.json"));
+    unsigned long long format = 0;
+    if (json.empty() || !JsonUInt(json, "format", format) || format != 1 ||
+        JsonStr(json, "kind") != L"delta" || JsonStr(json, "strategy") != L"cumulative-from-base") {
+        reason = T(L"O manifesto da atualização cumulativa está ausente ou é incompatível.", L"The cumulative update manifest is missing or incompatible.");
+        return false;
+    }
+    size_t basePos = json.find("\"base\"");
+    size_t targetPos = json.find("\"target\"");
+    if (basePos == std::string::npos || targetPos == std::string::npos || targetPos <= basePos) {
+        reason = T(L"O manifesto da atualização cumulativa está incompleto.", L"The cumulative update manifest is incomplete.");
+        return false;
+    }
+    wstring baseTag = JsonStr(json, "tag", basePos), baseSha = Lower(JsonStr(json, "sha", basePos));
+    wstring targetTag = JsonStr(json, "tag", targetPos), targetSha = Lower(JsonStr(json, "sha", targetPos));
+    unsigned long long baseBuild = 0, targetBuild = 0;
+    if (!BuildNumber(baseTag, baseBuild) || !BuildNumber(targetTag, targetBuild) || targetBuild <= baseBuild ||
+        !IsSha1(baseSha) || !IsSha1(targetSha) || targetTag != releaseTag ||
+        (IsSha1(g_rel.targetSha) && targetSha != Lower(g_rel.targetSha))) {
+        reason = T(L"A versão ou a base declarada no pacote delta não é válida.", L"The delta package declares an invalid version or base.");
+        return false;
+    }
+
+    wstring packageTag, packageSha, installedTag, installedSha;
+    if (!VersionDetails(root, packageTag, packageSha) || packageTag != targetTag || packageSha != targetSha ||
+        !VersionDetails(g_dest, installedTag, installedSha)) {
+        reason = T(L"As versões do pacote ou da instalação não correspondem ao manifesto delta.", L"The package or installed version does not match the delta manifest.");
+        return false;
+    }
+    unsigned long long installedBuild = 0;
+    if (!BuildNumber(installedTag, installedBuild) || installedBuild < baseBuild) {
+        reason = T(L"Este delta cumulativo exige pelo menos a versão-base ", L"This cumulative delta requires at least base version ") + baseTag + L".";
+        return false;
+    }
+    if (installedBuild > targetBuild) {
+        reason = T(L"O pacote delta é mais antigo que a versão já instalada.", L"This delta package is older than the installed version.");
+        return false;
+    }
+    if ((installedBuild == baseBuild && installedSha != baseSha) ||
+        (installedBuild == targetBuild && installedSha != targetSha)) {
+        reason = T(L"O número da versão instalada corresponde, mas o commit não corresponde ao manifesto delta.", L"The installed build number matches, but its commit does not match the delta manifest.");
+        return false;
+    }
+    return true;
 }
 // Sem a API (Reddit, 21/11/2026: "dá um erro com o Github"): a API aceita só 60 consultas por hora por IP sem
 // login, e operadoras que dividem um IP entre muitos clientes (CGNAT) estouram isso. A página pública da release
@@ -831,6 +924,7 @@ static bool CheckGitHubPagina() {
         size_t h = as.find("sha256:", qe);
         if (h != std::string::npos && h + 71 <= as.size()) g_rel.sha = Lower(FromUtf8(as.substr(h + 7, 64)));
         if (g_rel.sha.find_first_not_of(L"0123456789abcdef") != wstring::npos) g_rel.sha.clear();
+        if (!IsSha256(g_rel.sha)) { g_rel = {}; return false; }
         return true;
     }
     return false;
@@ -847,6 +941,7 @@ static void CheckGitHub() {
         g_relErr = b; return;
     }
     g_rel.tag = JsonStr(j, "tag_name");
+    g_rel.targetSha = Lower(JsonStr(j, "target_commitish"));
     wstring d = JsonStr(j, "published_at"); if (d.size() >= 10) g_rel.date = d.substr(8, 2) + L"/" + d.substr(5, 2) + L"/" + d.substr(0, 4);
     for (auto& l : Lines(JsonStr(j, "body"))) { wstring t = Trim(l); while (!t.empty() && (t[0] == L'-' || t[0] == L'*' || t[0] == L' ')) t.erase(0, 1); if (!t.empty() && g_rel.notes.size() < 8) g_rel.notes.push_back(t); }
     size_t a = j.find("\"assets\"");
@@ -862,6 +957,7 @@ static void CheckGitHub() {
         p = at + 1;
     }
     if (g_rel.tag.empty() || g_rel.url.empty()) g_relErr = T(L"A versão mais nova no GitHub não tem o pacote .zip.", L"The latest release on GitHub has no .zip package.");
+    else if (!IsSha256(g_rel.sha)) g_relErr = T(L"O GitHub não publicou um SHA-256 válido para este pacote.", L"GitHub did not publish a valid SHA-256 for this package.");
 }
 static wstring Sha256File(const wstring& path) {
     BCRYPT_ALG_HANDLE alg; BCRYPT_HASH_HANDLE h; wstring out;
@@ -882,36 +978,59 @@ static wstring Sha256File(const wstring& path) {
 static void DoUpdate() {
     g_progress = 0.01f;
     wstring tmp = Env(L"TEMP") + L"\\wacos-setup-" + std::to_wstring(GetTickCount()); MkDirs(tmp);
+    auto limpaTemp = [&] { SHFILEOPSTRUCTW o{}; wstring p = tmp; p.push_back(0); o.wFunc = FO_DELETE; o.pFrom = p.c_str(); o.fFlags = FOF_NO_UI; SHFileOperationW(&o); };
     wstring zip = tmp + L"\\WacOS.zip";
+    if (!IsSha256(g_rel.sha)) {
+        Fail(T(L"O GitHub não publicou um SHA-256 válido para este pacote. Nada foi instalado.", L"GitHub did not publish a valid SHA-256 for this package. Nothing was installed."));
+        g_workOk = false; g_workDone = true; limpaTemp(); return;
+    }
     Status(T(L"Baixando ", L"Downloading ") + g_rel.tag + L"…");
     size_t hs = g_rel.url.find(L"://") + 3, ps = g_rel.url.find(L'/', hs);
     std::string ok = HttpGet(g_rel.url.substr(hs, ps - hs), g_rel.url.substr(ps), L"application/octet-stream", zip, [](ULONGLONG got, ULONGLONG total) {
         if (total) g_progress = 0.02f + 0.5f * (float)got / total;
         wchar_t b[96]; swprintf_s(b, T(L"Baixando… %.0f de %.0f MB", L"Downloading… %.0f of %.0f MB"), got / 1048576.0, total / 1048576.0); Status(b);
-    });
+    }, g_rel.size);
     if (ok.empty()) {
         wchar_t b[200];
         // 200 com falha: a conexão caiu no meio (vai a mensagem de sem conexão)
         if (g_httpCode && g_httpCode != 200) swprintf_s(b, T(L"O download falhou (HTTP %lu). Tente de novo.", L"The download failed (HTTP %lu). Try again."), g_httpCode);
         else wcscpy_s(b, T(L"O download falhou (sem conexão com o GitHub). Tente de novo.", L"The download failed (couldn't reach GitHub). Try again."));
-        Fail(b); g_workOk = false; g_workDone = true; return;
+        Fail(b); g_workOk = false; g_workDone = true; limpaTemp(); return;
     }
     Status(T(L"Conferindo o pacote (SHA-256)…", L"Checking the package (SHA-256)…")); g_progress = 0.54f;
-    if (!g_rel.sha.empty() && Sha256File(zip) != g_rel.sha) { Fail(T(L"O arquivo baixado não bate com o publicado (SHA-256). Nada foi instalado.", L"The download doesn't match the published package (SHA-256). Nothing was installed.")); g_workOk = false; g_workDone = true; return; }
+    if (Sha256File(zip) != g_rel.sha) { Fail(T(L"O arquivo baixado não bate com o publicado (SHA-256). Nada foi instalado.", L"The download doesn't match the published package (SHA-256). Nothing was installed.")); g_workOk = false; g_workDone = true; limpaTemp(); return; }
     Status(T(L"Extraindo…", L"Extracting…")); g_progress = 0.57f;
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
     wstring out = tmp + L"\\pacote"; MkDirs(out);
-    RunWait(wstring(sys) + L"\\tar.exe", L"-xf \"" + zip + L"\" -C \"" + out + L"\"", 600000);
+    DWORD tarCode = RunWait(wstring(sys) + L"\\tar.exe", L"-xf \"" + zip + L"\" -C \"" + out + L"\"", 600000);
+    if (tarCode != 0) { Fail(T(L"Não foi possível extrair o pacote baixado.", L"The downloaded package could not be extracted.")); g_workOk = false; g_workDone = true; limpaTemp(); return; }
     wstring root;
-    if (Exists(out + L"\\bin\\WacOSShell.exe")) root = out;
+    const bool isDelta = Exists(out + L"\\delta.json");
+    if (isDelta) {
+        wstring reason;
+        if (!ValidateDeltaPackage(out, g_rel.tag, reason)) { Fail(reason); g_workOk = false; g_workDone = true; limpaTemp(); return; }
+        root = out;  // pacotes delta omitem deliberadamente os binários que não mudaram
+    } else if (Exists(out + L"\\bin\\WacOSShell.exe")) root = out;
     else { WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((out + L"\\*").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { do if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && Exists(out + L"\\" + fd.cFileName + L"\\bin\\WacOSShell.exe")) root = out + L"\\" + fd.cFileName; while (root.empty() && FindNextFileW(h, &fd)); FindClose(h); } }
-    if (root.empty()) { Fail(T(L"O pacote baixado não tem os programas do WacOS.", L"The downloaded package has no WacOS programs.")); g_workOk = false; g_workDone = true; return; }
+    if (root.empty()) { Fail(T(L"O pacote baixado não tem os programas do WacOS.", L"The downloaded package has no WacOS programs.")); g_workOk = false; g_workDone = true; limpaTemp(); return; }
+    if (!isDelta) {
+        wstring packageTag, packageSha;
+        if (!VersionDetails(root, packageTag, packageSha) || packageTag != g_rel.tag ||
+            (IsSha1(g_rel.targetSha) && packageSha != Lower(g_rel.targetSha))) {
+            Fail(T(L"A versão do pacote completo não corresponde à release do GitHub.", L"The full package version does not match its GitHub release."));
+            g_workOk = false; g_workDone = true; limpaTemp(); return;
+        }
+        wstring installedTag, installedSha; unsigned long long installedBuild = 0, packageBuild = 0;
+        if (VersionDetails(g_dest, installedTag, installedSha) && BuildNumber(installedTag, installedBuild) &&
+            BuildNumber(packageTag, packageBuild) && packageBuild < installedBuild) {
+            Fail(T(L"O pacote completo é mais antigo que a versão já instalada.", L"The full package is older than the installed version."));
+            g_workOk = false; g_workDone = true; limpaTemp(); return;
+        }
+    }
     g_src = root;
-    // a atualização usa o mesmo caminho da instalação, só com os arquivos
-    float base = g_progress;
+    // a atualização usa o mesmo caminho da instalação, só com os arquivos presentes no pacote
     DoInstall(true);
-    (void)base;
-    SHFILEOPSTRUCTW o{}; wstring t2 = tmp; t2.push_back(0); o.wFunc = FO_DELETE; o.pFrom = t2.c_str(); o.fFlags = FOF_NO_UI; SHFileOperationW(&o);
+    limpaTemp();
 }
 
 // ============================================================ interface (Direct2D, no visual do Instalador do macOS)
@@ -931,7 +1050,7 @@ static Page g_page = P_INTRO; static Flow g_flow = F_INSTALL;
 static int g_homeSel = 0;  // 0 atualizar, 1 modificar, 2 desinstalar
 static bool g_checking = false;
 static float g_spin = 0;
-static wstring g_instVer, g_pkgVer;
+static wstring g_instVer, g_instSha, g_pkgVer;
 static bool g_installed = false, g_fromPkg = false;
 static bool g_forceUninstallOnly;  // aberto por "Aplicativos instalados > Desinstalar"
 
@@ -1162,7 +1281,8 @@ static void Paint() {
             Y += 86; Text(T(L"Procurando atualizações…", L"Checking for updates…"), R(L, Y, Rr, Y + 20), 13, Fg2(), DWRITE_FONT_WEIGHT_REGULAR, false, DWRITE_TEXT_ALIGNMENT_CENTER);
             nextOn = false;
         } else if (!g_relErr.empty()) { Para(g_relErr); next = T(L"Tentar de novo", L"Try Again"); }
-        else if (g_rel.tag == g_instVer) {
+        else if (g_rel.tag == g_instVer &&
+                 (!IsSha1(g_rel.targetSha) || (IsSha1(g_instSha) && Lower(g_rel.targetSha) == Lower(g_instSha)))) {
             Para(wstring(T(L"O WacOS está atualizado (", L"WacOS is up to date (")) + g_instVer + L").");
             next = T(L"Fechar", L"Close");
         } else {
@@ -1276,7 +1396,8 @@ static void Next() {
     case P_APPS: StartWork([] { DoInstall(false); }); break;
     case P_UPDCHECK:
         if (!g_relErr.empty()) StartCheck();
-        else if (g_rel.tag == g_instVer) PostMessageW(g_wnd, WM_CLOSE, 0, 0);
+        else if (g_rel.tag == g_instVer &&
+                 (!IsSha1(g_rel.targetSha) || (IsSha1(g_instSha) && Lower(g_rel.targetSha) == Lower(g_instSha)))) PostMessageW(g_wnd, WM_CLOSE, 0, 0);
         else StartWork([] { DoUpdate(); });
         break;
     case P_UNINST: StartWork([] { DoUninstall(); }); break;
@@ -1363,7 +1484,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_TIMER:
         g_spin += 0.16f;
-        if (g_page == P_WORK && g_workDone) { g_busy = false; g_page = P_DONE; KillTimer(h, 1); g_instVer = VersionOf(g_dest); }
+        if (g_page == P_WORK && g_workDone) { g_busy = false; g_page = P_DONE; KillTimer(h, 1); g_instVer = VersionOf(g_dest); g_instSha.clear(); VersionDetails(g_dest, g_instVer, g_instSha); }
         if (g_page == P_UPDCHECK && !g_checking) KillTimer(h, 1);
         InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -1454,7 +1575,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmdLine, int) {
     g_fromPkg = Exists(g_selfDir + L"\\bin\\WacOSShell.exe") && _wcsicmp(g_selfDir.c_str(), g_dest.c_str());
     g_src = g_fromPkg ? g_selfDir : g_dest;
     g_installed = Exists(g_dest + L"\\bin\\WacOSShell.exe") || Exists(g_dest + L"\\bin\\WacOSFinder.exe");
-    g_instVer = VersionOf(g_dest); g_pkgVer = g_fromPkg ? VersionOf(g_src) : L"";
+    g_instVer = VersionOf(g_dest); g_instSha.clear(); VersionDetails(g_dest, g_instVer, g_instSha); g_pkgVer = g_fromPkg ? VersionOf(g_src) : L"";
 
     if (wantUninst) { g_flow = F_UNINSTALL; g_page = P_UNINST; g_forceUninstallOnly = true; }
     else if (wantUpdate) StartCheck(), g_flow = F_UPDATE;
