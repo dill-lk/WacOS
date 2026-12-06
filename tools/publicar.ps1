@@ -1,4 +1,4 @@
-# Publishes a new WacOS version on GitHub with the FULL package (programs, icons, SF fonts, macOS sounds and
+﻿# Publishes a new WacOS version on GitHub with the FULL package (programs, icons, SF fonts, macOS sounds and
 # cursor), built on this PC: the fonts, sounds and cursor are not in the repository, so GitHub Actions can't build
 # this package (it only checks that the code compiles).
 #   1. next version = build-<highest build-N + 1>
@@ -10,7 +10,7 @@ param([string]$Notas = '', [string]$TagFixa = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
-$repo = 'renzyxx/WacOS'
+$repo = 'dill-lk/WacOS'
 $log = Join-Path $root 'dist\publicar.log'
 function L($s) { $s | Tee-Object -FilePath $log -Append | Write-Host }
 New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
