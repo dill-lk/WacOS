@@ -954,3 +954,21 @@ void som::Key(UINT vk, bool fine) {
     if (ilha::Volume(g_au.mute ? 0 : g_au.vol, g_au.mute)) { HideHud(); return; }  // Ilha Dinâmica ligada: o volume aparece nela
     ShowHud();
 }
+
+bool som::AdjustVolume(int direction) {
+    if (!direction) return false;
+    Read(false);
+    if (!g_au.ok) return false;
+    Key(direction > 0 ? VK_VOLUME_UP : VK_VOLUME_DOWN, false);
+    return true;
+}
+
+bool som::SetMuted(bool muted) {
+    Read(false);
+    if (!g_au.ok) return false;
+    SetMute(muted);
+    if (g_open) { PaintMenu(); return true; }
+    if (ilha::Volume(g_au.mute ? 0 : g_au.vol, g_au.mute)) HideHud();
+    else ShowHud();
+    return true;
+}

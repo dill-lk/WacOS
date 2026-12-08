@@ -2696,18 +2696,19 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SP_VOZ: {  // voz.cpp: o texto enquanto fala e o final viram a busca; um aviso vira a busca também (em cinza não dá)
-        std::unique_ptr<std::wstring> t((std::wstring*)l);
-        if (!g_open) return 0;
+        std::unique_ptr<voz::Evento> evento((voz::Evento*)l);
+        if (!evento || !voz::SessaoAtual(evento->geracao) || !g_open) return 0;
+        const std::wstring& t = evento->texto;
         if (w == voz::V_PARCIAL || w == voz::V_FINAL) {
-            if (!t->empty() || w == voz::V_FINAL) {
-                if (!t->empty()) { g_query = *t; g_selAll = false; QueryChanged(); }
+            if (!t.empty() || w == voz::V_FINAL) {
+                if (!t.empty()) { g_query = t; g_selAll = false; QueryChanged(); }
             }
             if (w == voz::V_FINAL) KillTimer(h, T_VOZ);
         } else {
             KillTimer(h, T_VOZ);
-            Log(L"spotlight: ditado: %ls", t->c_str());
+            Log(L"spotlight: ditado: %ls", t.c_str());
             MessageBeep(MB_ICONWARNING);
-            g_query = *t; g_selAll = true; QueryChanged();  // o aviso aparece no campo, todo selecionado (digitar substitui)
+            g_query = t; g_selAll = true; QueryChanged();  // o aviso aparece no campo, todo selecionado (digitar substitui)
         }
         Paint();
         return 0;
