@@ -198,6 +198,12 @@ foreach ($rawPath in $changed) {
     if ($path -match '^instalador/.+' -and $path -notmatch '^instalador/README\.txt$') { Add-Extra $path }
 }
 
+# The build-18 updater only recognizes an update ZIP when bin/WacOSShell.exe is present.
+# Keep this compatibility anchor in every non-empty delta so older installs can bootstrap to a delta-aware updater.
+if ($binaries.Count -gt 0 -or $extraFiles.Count -gt 0) {
+    Add-Binaries @('WacOSShell.exe')
+}
+
 $binaryList = @($binaries | Sort-Object)
 $extraList = @($extraFiles | Sort-Object)
 $hasPackageChanges = $binaryList.Count -gt 0 -or $extraList.Count -gt 0

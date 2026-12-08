@@ -387,6 +387,7 @@ void IconsChanged();      // ícone próprio mudou: os ícones dos apps são lid
 void ClickedDesktop();    // clique na mesa (gancho do revelar.cpp, outra thread): aberto, fecha
 RECT Lugar();             // onde o painel abre agora (px): a Siri abre alinhada a ele
 float LarguraCampo();     // a largura do campo de busca (DIP) no tema atual
+float FatorEscala();       // multiplicador configurado em Ajustes > Spotlight (0,70 a 1,30), tambem usado pela Siri
 }
 namespace dashboard {  // Dashboard do Leopard (dashboard.cpp): Win+F12 / ShellAbrirPainel 16
 bool Create(HINSTANCE hi);
