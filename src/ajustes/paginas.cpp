@@ -1847,6 +1847,8 @@ Page Inteligencia() {
         }
     }
     p.groups.push_back(G(rows, L"Siri", nota));
+    p.groups.push_back(G({ Note(L"Exemplos: “abrir Calculadora”, “timer 5 minutos” ou “aumentar volume”."),
+                           Note(L"Executa ações locais permitidas, nunca comandos arbitrários.") }, L"Comandos da Siri"));
     {   // issue #38: instruções personalizadas (o que a Siri sabe sobre você e como responder), num .txt editável
         std::wstring ins = siri::Instrucoes();
         std::wstring det = ins.empty() ? std::wstring(Tr(L"Nenhuma. Escreva o que a Siri deve saber sobre você e como ela deve responder."))
@@ -1890,7 +1892,8 @@ Page Inteligencia() {
         p.groups.push_back(G({ abrir, apagar }, L"Memória", L"Diga ‘lembre que…’ para salvar um fato, ‘o que você lembra?’ para consultá-los ou ‘esqueça…’ para remover um. Os fatos ficam em um arquivo de texto local neste PC e são enviados como contexto ao serviço de IA selecionado. As conversas comuns não são salvas em disco."));
     }
     p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Assistente e Fala", L"No Windows, o assistente é o Copilot e o reconhecimento de fala fica nos ajustes de Fala.")));
-    p.groups.push_back(G({ Uri(L"Copilot", L"ms-copilot:", 0xE99A, C_PURPLE), Uri(L"Fala", L"ms-settings:speech", 0xE720, C_GRAY) }));
+    p.groups.push_back(G({ Uri(L"Copilot", L"ms-copilot:", 0xE99A, C_PURPLE), Uri(L"Fala", L"ms-settings:privacy-speech", 0xE720, C_GRAY),
+                           Note(L"Para ditar, ative o reconhecimento online e permita o microfone nas Configurações do Windows.") }));
     return p;
 }
 

@@ -2577,6 +2577,18 @@ void ilha::Captura(bool copiada) {
 
 bool ilha::On() { return g_on; }
 
+bool ilha::StartTimer(double minutes) {
+    if (!g_wnd || !std::isfinite(minutes) || minutes < (1.0 / 60.0) || minutes > 24.0 * 60.0) return false;
+    TimerStart(minutes);
+    return true;
+}
+
+bool ilha::StopTimer() {
+    if (!g_wnd || !g_tRun) return false;
+    TimerStop();
+    return true;
+}
+
 // microfone/câmera em uso (1 microfone, 2 câmera) para a barra de menus; a 1ª chamada começa a vigiar o registro
 int ilha::Privacidade() { StartPrivacy(); return g_priv; }
 

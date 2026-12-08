@@ -275,6 +275,8 @@ void Toggle(RECT iconScreen);
 bool IsOpen();
 bool HudLit();                  // aviso do Tahoe na tela: o ícone da barra fica destacado
 void Key(UINT vk, bool fine);   // VK_VOLUME_UP/DOWN/MUTE (fine: Shift+Alt, quartos de passo)
+bool AdjustVolume(int direction); // Siri: passo de volume, -1/+1; false se não há saída de áudio
+bool SetMuted(bool muted);      // Siri: definir o mudo sem alterná-lo às cegas
 }
 namespace menus {  // menus do Windows (#32768) de todos os programas no visual do Mac (menus.cpp)
 void Start();
@@ -498,6 +500,8 @@ bool Create(HINSTANCE hi);
 void Reload();                  // ajustes mudaram (ilha, ilha_estilo, ilha_notificacoes, ilha_volume, ilha_passar)
 void SetFullscreen(bool locked); // a janela da frente mudou: confere tela cheia no monitor principal (jogo, vídeo, app) e some na hora
 bool On();
+bool StartTimer(double minutes); // ação da Siri: timer no mesmo mecanismo da Ilha (limite de 24 h)
+bool StopTimer();                // false se não havia um timer ativo
 // notificação nova: true = a ilha mostrou (o banner do canto não aparece). icon desenha o ícone do app em r (DIP)
 bool Notificacao(const std::wstring& app, const std::wstring& title, const std::wstring& body,
                  std::function<void(ID2D1DeviceContext*, ID2D1SolidColorBrush*, D2D1_RECT_F)> icon, std::function<void()> click);
@@ -522,9 +526,11 @@ void Parar();
 }
 namespace voz {  // voz.cpp: ditado pelo reconhecimento de fala do Windows (o microfone da Siri e do Spotlight)
 enum Tipo { V_PARCIAL, V_FINAL, V_ERRO, V_PRIVACIDADE };
-void Ouvir(HWND to, UINT msg);  // uma frase: msg com wParam = Tipo e lParam = new std::wstring (quem recebe apaga)
+struct Evento { int geracao; std::wstring texto; };
+void Ouvir(HWND to, UINT msg);  // wParam = Tipo; lParam = new Evento (quem recebe apaga)
 void Parar();
 bool Ouvindo();
+bool SessaoAtual(int geracao); // descarta hipóteses que chegaram depois de parar/reiniciar a escuta
 }
 namespace siri {  // siri.cpp: a Siri com a chave do usuário (issue #39); provedores e chave em src/comum/siri.h
 bool Pronta();                          // um serviço escolhido nos Ajustes (e a chave, se ele pede)

@@ -15,13 +15,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <cwchar>
+#include <cstdlib>
+#include <initializer_list>
+#include <memory>
 #include <utility>
 
 namespace {
 
 const UINT WM_SIRI_FIM = WM_APP + 70, WM_SIRI_FRAME = WM_APP + 71, WM_SIRI_VOZ = WM_APP + 72;
 D2D1_RECT_F g_mic{};  // o botão do microfone no campo (coordenadas do painel, DIP)
-const UINT_PTR T_PONTOS = 1;
+const UINT_PTR T_PONTOS = 1, T_CURSOR = 2, T_ORB = 3;
 float W = 560;  // a largura do campo do Spotlight (MostraPainel): os dois alinhados
 const float BAR_H = 85.f, RESULT_GAP = 11.f, RESULT_RADIUS = 30.f, RESULT_PAD = 22.f;
 const float M = 16;  // folga externa do painel (os cliques nela atravessam: WM_NCHITTEST)
@@ -41,7 +45,9 @@ bool g_teste;
 // campo de digitar (aberta pelo ícone da barra, ou digitando depois de uma resposta): g_texto é o que foi digitado
 bool g_entrada;
 std::wstring g_texto;
-const UINT_PTR T_CURSOR = 2;
+std::wstring g_voiceTarget;
+size_t g_voiceShown;
+double g_voiceStepAt;
 bool g_cursorOn = true;  // 'SIRT' (teste com um jogo na frente): não pega a frente, não fecha ao perder a frente, some em 8 s
 struct { int n, cont, longos; double soma, max, gapMax; } g_med;  // medição dos quadros
 int g_pecasW = -1, g_pecasH = -1; float g_pecasBarH = -1; bool g_pecasInput; double g_pecasAt;  // peças já postas no vidro
@@ -255,6 +261,225 @@ bool TrataMemoria(const std::wstring& pergunta, std::wstring& resposta) {
     return false;
 }
 
+bool UmDos(const std::wstring& texto, std::initializer_list<const wchar_t*> opcoes) {
+    for (const wchar_t* opcao : opcoes) if (texto == NormalizaComando(opcao)) return true;
+    return false;
+}
+
+bool Alias(const std::wstring& texto, const wchar_t* lista) {
+    std::wstring s = lista ? lista : L"";
+    for (size_t a = 0; a < s.size();) {
+        size_t b = s.find(L'|', a);
+        if (b == std::wstring::npos) b = s.size();
+        if (texto == NormalizaComando(s.substr(a, b - a))) return true;
+        a = b + 1;
+    }
+    return false;
+}
+
+bool ExtraiAlvoAbrir(const std::wstring& raw, const std::wstring& original, std::wstring& alvo) {
+    static const wchar_t* const prefixos[] = {
+        L"open the app", L"open app", L"launch the app", L"launch app", L"start the app", L"start app",
+        L"abra o app", L"abra app", L"abrir o app", L"abrir app", L"open", L"launch", L"start",
+        L"abra", L"abrir", L"abre", L"inicie", L"iniciar"
+    };
+    for (const wchar_t* prefixo : prefixos) {
+        if (!CommandPayload(raw, original, prefixo, alvo) || alvo.empty()) continue;
+        alvo = NormalizaComando(alvo);
+        for (const wchar_t* artigo : { L"the app ", L"app ", L"the ", L"a ", L"an ", L"o ", L"a ", L"os ", L"as " }) {
+            const std::wstring a = NormalizaComando(artigo);
+            if (alvo.rfind(a + L" ", 0) == 0) { alvo.erase(0, a.size() + 1); break; }
+        }
+        return !alvo.empty();
+    }
+    return false;
+}
+
+int PalavraNumero(const std::wstring& t) {
+    static const std::pair<const wchar_t*, int> nums[] = {
+        { L"zero", 0 }, { L"one", 1 }, { L"a", 1 }, { L"an", 1 }, { L"um", 1 }, { L"uma", 1 },
+        { L"two", 2 }, { L"dois", 2 }, { L"duas", 2 }, { L"three", 3 }, { L"tres", 3 },
+        { L"four", 4 }, { L"quatro", 4 }, { L"five", 5 }, { L"cinco", 5 }, { L"six", 6 }, { L"seis", 6 },
+        { L"seven", 7 }, { L"sete", 7 }, { L"eight", 8 }, { L"oito", 8 }, { L"nine", 9 }, { L"nove", 9 },
+        { L"ten", 10 }, { L"dez", 10 }, { L"eleven", 11 }, { L"onze", 11 }, { L"twelve", 12 }, { L"doze", 12 },
+        { L"thirteen", 13 }, { L"treze", 13 }, { L"fourteen", 14 }, { L"quatorze", 14 }, { L"catorze", 14 },
+        { L"fifteen", 15 }, { L"quinze", 15 }, { L"sixteen", 16 }, { L"dezesseis", 16 }, { L"seventeen", 17 },
+        { L"dezessete", 17 }, { L"eighteen", 18 }, { L"dezoito", 18 }, { L"nineteen", 19 }, { L"dezenove", 19 },
+        { L"twenty", 20 }, { L"vinte", 20 }, { L"thirty", 30 }, { L"trinta", 30 }, { L"forty", 40 }, { L"quarenta", 40 },
+        { L"fifty", 50 }, { L"cinquenta", 50 }, { L"sixty", 60 }, { L"sessenta", 60 },
+        { L"seventy", 70 }, { L"eighty", 80 }, { L"ninety", 90 }, { L"half", -1 }, { L"meio", -1 }, { L"meia", -1 }
+    };
+    for (const auto& n : nums) if (t == n.first) return n.second;
+    return -2;
+}
+
+bool NumeroToken(const std::wstring& t, double& n) {
+    std::wstring decimal = t;
+    std::replace(decimal.begin(), decimal.end(), L',', L'.');
+    wchar_t* fim = nullptr;
+    double v = std::wcstod(decimal.c_str(), &fim);
+    if (fim && fim != decimal.c_str() && !*fim) { n = v; return true; }
+    int palavra = PalavraNumero(t);
+    if (palavra == -1) { n = 0.5; return true; }
+    if (palavra >= 0) { n = palavra; return true; }
+    return false;
+}
+
+bool ParseDuracao(const std::wstring& texto, double& minutos) {
+    const std::wstring normal = NormalizaComando(texto);
+    std::vector<std::wstring> tokens;
+    std::wstring atual;
+    auto guarda = [&] { if (!atual.empty()) { tokens.push_back(atual); atual.clear(); } };
+    for (wchar_t c : normal) {
+        if (iswalnum(c) || c == L'.' || c == L',' || (c == L'-' && atual.empty())) atual += c;
+        else guarda();
+    }
+    guarda();
+    size_t numeroAt = 0;
+    while (numeroAt < tokens.size() && UmDos(tokens[numeroAt], { L"in", L"for", L"to", L"de", L"para", L"por" })) ++numeroAt;
+    if (numeroAt == tokens.size()) return false;
+    double quantidade = -1;
+    if (!NumeroToken(tokens[numeroAt], quantidade)) return false; // exige duração no começo, não um número perdido no pedido
+    size_t depoisNumero = numeroAt + 1;
+    const int palavra = PalavraNumero(tokens[numeroAt]);
+    // “twenty five” / “vinte e cinco”: junta dezenas e unidades comuns.
+    if (palavra >= 20 && palavra % 10 == 0) {
+        size_t j = depoisNumero;
+        if (j < tokens.size() && (tokens[j] == L"and" || tokens[j] == L"e")) ++j;
+        if (j < tokens.size()) {
+            const int unidade = PalavraNumero(tokens[j]);
+            if (unidade > 0 && unidade < 10) { quantidade += unidade; depoisNumero = j + 1; }
+        }
+    }
+    if (quantidade <= 0 || !std::isfinite(quantidade)) return false;
+    double segundosPorUnidade = 60.0;  // “timer para cinco” significa cinco minutos
+    bool unidadeEncontrada = false;
+    for (size_t i = depoisNumero; i < tokens.size(); ++i) {
+        double unidade = 0;
+        if (UmDos(tokens[i], { L"second", L"seconds", L"sec", L"secs", L"s", L"segundo", L"segundos", L"seg" })) unidade = 1;
+        else if (UmDos(tokens[i], { L"hour", L"hours", L"hr", L"hrs", L"h", L"hora", L"horas" })) unidade = 3600;
+        else if (UmDos(tokens[i], { L"minute", L"minutes", L"min", L"mins", L"m", L"minuto", L"minutos" })) unidade = 60;
+        else if (tokens[i] == L"a" || tokens[i] == L"an" || tokens[i] == L"um" || tokens[i] == L"uma") continue; // “half an hour”
+        else return false; // ignora pedidos que só mencionam timer e um número solto
+        if (unidadeEncontrada) return false; // não interpreta incorretamente durações compostas
+        segundosPorUnidade = unidade;
+        unidadeEncontrada = true;
+    }
+    const double segundos = quantidade * segundosPorUnidade;
+    if (!std::isfinite(segundos) || segundos < 1.0 || segundos > 24.0 * 3600.0) return false;
+    minutos = segundos / 60.0;
+    return true;
+}
+
+bool TrataAcao(const std::wstring& pergunta, std::wstring& resposta) {
+    std::wstring original = pergunta;
+    while (!original.empty() && iswspace(original.front())) original.erase(original.begin());
+    const std::wstring raw = NormalizaComando(original);
+
+    if (UmDos(raw, { L"volume up", L"increase volume", L"turn up volume", L"turn the volume up", L"make it louder",
+                     L"aumentar volume", L"aumente o volume", L"subir o volume", L"aumente o som", L"mais volume", L"mais alto" })) {
+        resposta = som::AdjustVolume(1) ? Tr(L"Aumentei o volume.") : Tr(L"Não consegui alterar o volume.");
+        return true;
+    }
+    if (UmDos(raw, { L"volume down", L"decrease volume", L"turn down volume", L"turn the volume down", L"lower volume", L"quieter",
+                     L"diminuir volume", L"diminua o volume", L"abaixar o volume", L"baixe o volume", L"diminuir o som", L"menos volume" })) {
+        resposta = som::AdjustVolume(-1) ? Tr(L"Diminuí o volume.") : Tr(L"Não consegui alterar o volume.");
+        return true;
+    }
+    if (UmDos(raw, { L"mute", L"mute audio", L"mute the audio", L"mute volume", L"silence", L"silence the sound",
+                     L"silenciar", L"silencie", L"silenciar o som", L"desligar o som", L"tirar o som" })) {
+        resposta = som::SetMuted(true) ? Tr(L"Silenciei o som.") : Tr(L"Não consegui alterar o volume.");
+        return true;
+    }
+    if (UmDos(raw, { L"unmute", L"unmute audio", L"unmute the audio", L"turn the sound on", L"enable sound",
+                     L"ativar o som", L"ative o som", L"ligar o som", L"desmutar", L"tirar do mudo" })) {
+        resposta = som::SetMuted(false) ? Tr(L"Ativei o som.") : Tr(L"Não consegui alterar o volume.");
+        return true;
+    }
+
+    if (UmDos(raw, { L"stop timer", L"stop the timer", L"cancel timer", L"cancel the timer", L"cancel my timer",
+                     L"parar timer", L"parar o timer", L"pare o timer", L"cancelar timer", L"cancelar o timer", L"cancele o timer",
+                     L"cancelar temporizador", L"pare o temporizador" })) {
+        resposta = ilha::StopTimer() ? Tr(L"Timer cancelado.") : Tr(L"Não há um timer ativo.");
+        return true;
+    }
+    std::wstring duracao;
+    bool timer = false;
+    for (const wchar_t* prefixo : { L"set a timer for", L"set timer for", L"start a timer for", L"start timer for", L"timer for",
+                                    L"defina um timer para", L"definir um timer para", L"inicie um timer para", L"iniciar timer para",
+                                    L"coloque um timer para", L"temporizador para", L"temporizador de", L"timer para", L"timer de",
+                                    L"set a timer", L"set timer", L"start a timer", L"start timer", L"temporizador",
+                                    L"iniciar um timer", L"iniciar timer", L"inicie um timer", L"timer" }) {
+        if (CommandPayload(raw, original, prefixo, duracao)) { timer = true; break; }
+    }
+    if (!timer && UmDos(raw, { L"timer", L"set timer", L"set a timer", L"start timer", L"start a timer", L"temporizador", L"iniciar timer", L"inicie um timer" })) timer = true;
+    if (timer) {
+        double minutos = 0;
+        if (duracao.empty() || !ParseDuracao(duracao, minutos)) resposta = Tr(L"Diga um tempo, por exemplo: timer para cinco minutos.");
+        else resposta = ilha::StartTimer(minutos) ? Tr(L"Timer iniciado.") : Tr(L"Não consegui iniciar o timer.");
+        return true;
+    }
+
+    std::wstring alvo;
+    if (!ExtraiAlvoAbrir(raw, original, alvo)) return false;
+    struct Pagina { const wchar_t* aliases; const wchar_t* uri; };
+    static const Pagina paginas[] = {
+        { L"wifi|wi-fi|wi fi|wifi settings|wi-fi settings|settings wifi|settings wi-fi|rede sem fio", L"ms-settings:network-wifi" },
+        { L"bluetooth|bluetooth settings|settings bluetooth", L"ms-settings:bluetooth" },
+        { L"sound settings|audio settings|settings sound|settings audio", L"ms-settings:sound" },
+        { L"display settings|settings display|screen settings", L"ms-settings:display" },
+        { L"network settings|settings network|network", L"ms-settings:network-status" },
+        { L"speech settings|voice settings|settings speech", L"ms-settings:privacy-speech" },
+        { L"microphone settings|settings microphone", L"ms-settings:privacy-microphone" },
+    };
+    for (const auto& page : paginas) if (Alias(alvo, page.aliases)) {
+        shell::Abrir(L"open", page.uri, nullptr, nullptr, SW_SHOWNORMAL);
+        resposta = Tr(L"Abri os Ajustes do Windows.");
+        return true;
+    }
+
+    struct AppAcao { const wchar_t* exe; const wchar_t* aliases; };
+    static const AppAcao appsLocais[] = {
+        { EXE_SETTINGS, L"settings|system settings|ajustes|ajustes do sistema|configuracoes|configuracoes do sistema|preferencias do sistema" },
+        { EXE_CALCULATOR, L"calculator|calc|calculadora" },
+        { EXE_NOTES, L"notes|note|notas|nota" },
+        { EXE_FINDER, L"finder|files|file manager|arquivos|explorador|gerenciador de arquivos" },
+        { EXE_CLOCK, L"clock|relogio|alarme" },
+        { EXE_CALENDAR, L"calendar|calendario" },
+        { EXE_REMINDERS, L"reminders|lembretes" },
+        { EXE_MUSIC, L"music|musica" },
+        { EXE_PHOTOS, L"photos|fotos" },
+        { EXE_PREVIEW, L"preview|visualizador|pre-visualizacao" },
+        { EXE_TEXTEDIT, L"textedit|text editor|editor de texto" },
+        { EXE_WEATHER, L"weather|clima|tempo" },
+        { EXE_MONITOR, L"activity monitor|monitor de atividade" },
+        { EXE_TERMINAL, L"terminal" },
+        { EXE_CONTACTS, L"contacts|contatos" },
+        { EXE_QUICKTIME, L"quicktime|quicktime player" },
+    };
+    for (const auto& app : appsLocais) if (Alias(alvo, app.aliases)) {
+        const std::wstring path = shell::dir + L"\\" + app.exe;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            resposta = Tr(L"Este aplicativo não está instalado nesta cópia do WacOS.");
+            return true;
+        }
+        if (!_wcsicmp(app.exe, EXE_SETTINGS)) shell::OpenSettings(L"");
+        else shell::Abrir(L"open", path.c_str(), nullptr, shell::dir.c_str(), SW_SHOWNORMAL);
+        std::wstring nome = apps::OurName(app.exe);
+        if (nome.empty()) nome = alvo;
+        resposta = std::wstring(Tr(L"Abri: ")) + nome + L".";
+        return true;
+    }
+
+    // Apps que já aparecem no Dock podem ser abertos pelo nome exato; nunca se executa texto livre como comando.
+    for (auto& app : apps::list) if (!app.name.empty() && NormalizaComando(app.name) == alvo) {
+        apps::Launch(app);
+        resposta = std::wstring(Tr(L"Abri: ")) + app.name + L".";
+        return true;
+    }
+    return false;
+}
+
 std::wstring PerguntaCli(const siri::Provedor& pv, const std::wstring& q, const std::wstring& historico, bool& erro, int num) {
     const std::wstring instr = siri::ComInstrucoes(L"Answer briefly and clearly, in the same language as the question, in plain text without Markdown. "
                                                    L"Do not run commands or edit files. " + Contexto());
@@ -410,25 +635,141 @@ float AlturaTexto(const std::wstring& t, IDWriteTextFormat* f, float w) {
     return h;
 }
 
+size_t WordCount(const std::wstring& text) {
+    size_t count = 0;
+    bool inWord = false;
+    for (wchar_t c : text) {
+        if (iswspace(c)) inWord = false;
+        else if (!inWord) { ++count; inWord = true; }
+    }
+    return count;
+}
+
+double AnswerDuration(const std::wstring& text) {
+    return std::clamp(WordCount(text) * 92.0, 440.0, 2300.0);
+}
+
+size_t RevealedWords(const std::wstring& text, double elapsed) {
+    const size_t total = WordCount(text);
+    if (!total) return text.size();
+    const double duration = AnswerDuration(text);
+    if (elapsed >= duration) return text.size();
+    if (elapsed <= 0) return 0;
+    size_t wanted = std::max<size_t>(1, (size_t)std::floor(elapsed / duration * total));
+    size_t words = 0, at = 0;
+    while (at < text.size()) {
+        while (at < text.size() && iswspace(text[at])) ++at;
+        if (at == text.size()) break;
+        while (at < text.size() && !iswspace(text[at])) ++at;
+        if (++words >= wanted) {
+            while (at < text.size() && iswspace(text[at])) ++at;
+            return at;
+        }
+    }
+    return text.size();
+}
+
+void ResetVoiceText() {
+    g_voiceTarget.clear();
+    g_voiceShown = 0;
+    g_voiceStepAt = 0;
+}
+
+void SetVoiceTarget(const std::wstring& text) {
+    std::wstring next = text.substr(0, 2000);
+    size_t common = 0;
+    while (common < g_texto.size() && common < next.size() && g_texto[common] == next[common]) ++common;
+    if (common < g_texto.size()) {  // a hipótese mudou: preserva as palavras estáveis, não um fragmento errado
+        while (common > 0 && !iswspace(next[common - 1])) --common;
+        g_voiceShown = common;
+        g_voiceStepAt = anim::Now();
+    }
+    if (next.size() < g_voiceShown) g_voiceShown = next.size();
+    g_voiceTarget = std::move(next);
+    g_texto = g_voiceTarget.substr(0, g_voiceShown);
+    if (g_voiceStepAt <= 0) g_voiceStepAt = anim::Now();
+}
+
+void AdvanceVoiceText(double now) {
+    if (g_voiceShown >= g_voiceTarget.size()) { g_texto = g_voiceTarget; return; }
+    if (g_voiceStepAt <= 0) g_voiceStepAt = now;
+    constexpr double passo = 58.0;  // acrescenta uma palavra por vez, sem saltos de hipótese
+    while (g_voiceShown < g_voiceTarget.size() && now - g_voiceStepAt >= passo) {
+        size_t next = g_voiceShown;
+        while (next < g_voiceTarget.size() && iswspace(g_voiceTarget[next])) ++next;
+        while (next < g_voiceTarget.size() && !iswspace(g_voiceTarget[next])) ++next;
+        if (next <= g_voiceShown) break;
+        g_voiceShown = next;
+        g_voiceStepAt += passo;
+    }
+    g_texto = g_voiceTarget.substr(0, g_voiceShown);
+}
+
+struct OrbPaint {
+    ID2D1GradientStopCollection* stops = nullptr;
+    ID2D1LinearGradientBrush* fill = nullptr;
+    void Create(ID2D1DeviceContext* dc) {
+        const D2D1_GRADIENT_STOP colors[] = {
+            { 0.00f, D2D1::ColorF(0.18f, 0.84f, 1.00f, 0.98f) },
+            { 0.22f, D2D1::ColorF(0.20f, 0.48f, 1.00f, 0.99f) },
+            { 0.45f, D2D1::ColorF(0.52f, 0.30f, 1.00f, 0.99f) },
+            { 0.68f, D2D1::ColorF(0.97f, 0.30f, 0.78f, 0.99f) },
+            { 0.86f, D2D1::ColorF(1.00f, 0.58f, 0.35f, 0.99f) },
+            { 1.00f, D2D1::ColorF(0.25f, 0.82f, 1.00f, 0.98f) },
+        };
+        if (SUCCEEDED(dc->CreateGradientStopCollection(colors, ARRAYSIZE(colors), &stops)))
+            dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { 1, 0 }), stops, &fill);
+    }
+    ~OrbPaint() { if (fill) fill->Release(); if (stops) stops->Release(); }
+};
+
+void DrawSiriOrb(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, OrbPaint& orb,
+                 float cx, float cy, float radius, double now, bool active) {
+    const float phase = active ? (float)(now / 900.0) : 0.35f;
+    const float pulse = active ? 1.0f + 0.055f * (float)std::sin(now / 145.0) : 1.0f;
+    const float r = radius * pulse;
+    if (active) {
+        br->SetColor(D2D1::ColorF(0.23f, 0.66f, 1.0f, 0.12f));
+        dc->FillEllipse(D2D1::Ellipse({ cx, cy }, r * 1.48f, r * 1.48f), br);
+        br->SetColor(D2D1::ColorF(0.78f, 0.30f, 1.0f, 0.10f));
+        dc->FillEllipse(D2D1::Ellipse({ cx + std::cos(phase) * r * 0.13f, cy + std::sin(phase) * r * 0.13f }, r * 1.24f, r * 1.24f), br);
+        br->SetColor(D2D1::ColorF(0.72f, 0.86f, 1.0f, 0.35f));
+        dc->DrawEllipse(D2D1::Ellipse({ cx, cy }, r * 1.28f, r * 1.28f), br, 0.8f);
+    }
+    if (orb.fill) {
+        const float dx = std::cos(phase) * r, dy = std::sin(phase) * r;
+        orb.fill->SetStartPoint({ cx - dx, cy - dy });
+        orb.fill->SetEndPoint({ cx + dx, cy + dy });
+        dc->FillEllipse(D2D1::Ellipse({ cx, cy }, r, r), orb.fill);
+    } else {
+        br->SetColor(D2D1::ColorF(0.48f, 0.36f, 1.0f, 0.98f));
+        dc->FillEllipse(D2D1::Ellipse({ cx, cy }, r, r), br);
+    }
+    // Reflexo de vidro e aro delicado: uma esfera de cor, não um glifo estático.
+    br->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, active ? 0.26f : 0.20f));
+    dc->FillEllipse(D2D1::Ellipse({ cx - r * 0.23f, cy - r * 0.35f }, r * 0.48f, r * 0.22f), br);
+    br->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.32f));
+    dc->DrawEllipse(D2D1::Ellipse({ cx, cy }, r, r), br, 0.7f);
+}
+
 bool Animando(double now) {
-    if (g_entrada && voz::Ouvindo()) return true;  // o microfone pulsa enquanto a Siri escuta
-    double digitar = g_a.size() / std::max(110.0, g_a.size() / 2.2) * 1000.0;
+    if (g_entrada && voz::Ouvindo()) return true;  // o microfone, o texto ditado e o orbe fluem enquanto escuta
     return g_closing || !anim::PanelIn(now - g_openAt).done ||
-           (g_answerAt > 0 && now - g_answerAt < std::max(400.0, digitar + 50));
+           (g_answerAt > 0 && now - g_answerAt < AnswerDuration(g_a) + 120);
 }
 
 bool ConteudoMexe(double now) {
     if (!g_inGlass) return true;
-    if (g_entrada) return voz::Ouvindo();  // o microfone pulsando
-    if (g_busy) return false;              // os pontinhos mudam pelo T_PONTOS
+    if (g_entrada) return voz::Ouvindo();  // texto ditado e microfone pulsando
+    if (g_busy) return false;              // o orbe usa T_ORB; os pontinhos mudam pelo T_PONTOS
     if (g_answerAt <= 0) return false;
-    double digitar = g_a.size() / std::max(110.0, g_a.size() / 2.2) * 1000.0;
-    return now - g_answerAt < std::max(400.0, digitar + 50);  // a resposta entra e é revelada aos poucos
+    return now - g_answerAt < AnswerDuration(g_a) + 120;  // revela uma palavra de cada vez
 }
 
 void Paint() {
     if ((!g_open && !g_closing) || !g_wnd) return;
     double now = anim::Now();
+    if (g_entrada && voz::Ouvindo()) AdvanceVoiceText(now);
     float sc = Sc();
     const bool input = g_entrada;
     const bool listening = input && voz::Ouvindo();
@@ -436,8 +777,8 @@ void Paint() {
     std::wstring fieldText = input ? (empty ? std::wstring(listening ? Tr(L"Ouvindo…") : Tr(L"Pergunte à Siri…")) : g_texto)
                                    : (empty ? std::wstring(Tr(L"Pergunte à Siri…")) : g_q);
 
-    // A barra segue as medidas do Spotlight Golden Gate: texto a 38 pt, microfone a 50 pt da borda.
-    const float textX = 38.f;
+    // A barra segue as medidas do Spotlight Golden Gate; o novo orbe ocupa a margem esquerda sem tocar no texto.
+    const float textX = 43.f;
     const float fieldTextW = std::max(1.f, W - textX - (input ? 88.f : 24.f));
     float fieldTextH = std::max(22.f, AlturaTexto(fieldText, g_tfBar, fieldTextW));
     float barH = std::max(BAR_H, fieldTextH + 32.f);
@@ -446,11 +787,10 @@ void Paint() {
     const float answerX = 66.f;
     const float answerW = std::max(1.f, W - answerX - 26.f);
     float answerH = input ? 0.f : std::max(20.f, AlturaTexto(answer, g_tfA, answerW));
-    // A resposta aparece como se fosse digitada (~110 letras/s; no máximo 2,2 s), sem fazer o cartão crescer aos pulos.
+    // A resposta é revelada palavra por palavra; a altura do cartão já usa o texto completo e não salta.
     if (!g_busy && !input && g_answerAt > 0) {
-        double vel = std::max(110.0, g_a.size() / 2.2);
-        size_t n = (size_t)std::max(0.0, (now - g_answerAt) / 1000.0 * vel);
-        if (n < answer.size()) { answer = answer.substr(0, n); if (n && IS_HIGH_SURROGATE(answer.back())) answer.pop_back(); }
+        const size_t n = RevealedWords(g_a, now - g_answerAt);
+        if (n < answer.size()) answer.resize(n);
     }
 
     HMONITOR hm = MonitorFromWindow(g_wnd, MONITOR_DEFAULTTONEAREST);
@@ -498,6 +838,7 @@ void Paint() {
     ID2D1SolidColorBrush* br = nullptr;
     dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &br);
     if (br) {
+        OrbPaint orb; orb.Create(dc);
         const D2D1_RECT_F field = D2D1::RectF(0, 0, W, barH);
         if (!g_glass && !input) {
             D2D1_RECT_F card = D2D1::RectF(0, resultTop, W, H);
@@ -526,10 +867,12 @@ void Paint() {
         if (!input) {
             D2D1_RECT_F card = D2D1::RectF(0, resultTop, W, H);
             liquid::Rim(dc, card, RESULT_RADIUS, true, 0.8f);
-            // O mesmo símbolo Apple Intelligence roxo usado pelo resultado Siri do Spotlight — sem gradiente ou órbita.
-            br->SetColor(D2D1::ColorF(0.62f, 0.38f, 1.f, 0.96f));
-            simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(22, resultTop + 22, 50, resultTop + 50), br);
+            const bool answerActive = g_busy || (g_answerAt > 0 && now - g_answerAt < AnswerDuration(g_a));
+            DrawSiriOrb(dc, br, orb, 36.f, resultTop + 36.f, 14.f, now, answerActive);
         }
+
+        // Orbe da Siri no início da cápsula: pulsa durante a escuta ou enquanto a IA prepara a resposta.
+        DrawSiriOrb(dc, br, orb, 21.f, barH / 2.f, 11.f, now, listening || g_busy);
 
         // O campo mantém o prompt ou a pergunta no topo; a resposta vive no cartão separado abaixo.
         br->SetColor(empty ? D2D1::ColorF(1, 1, 1, 0.50f) : D2D1::ColorF(1, 1, 1, 0.96f));
@@ -643,6 +986,8 @@ void Fecha() {
     g_open = false; g_busy = false;
     g_num++;  // a resposta que ainda vem é descartada
     KillTimer(g_wnd, T_PONTOS);
+    KillTimer(g_wnd, T_ORB);
+    ResetVoiceText();
     if (anim::reduceMotion) { Esconde(); return; }
     g_closing = true; g_closeAt = anim::Now();
     MolaNoCompositor(true);
@@ -673,7 +1018,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             g_busy = false; g_scroll = 0;
             g_answerAt = anim::Now();
-            KillTimer(h, T_PONTOS);
+            KillTimer(h, T_PONTOS); KillTimer(h, T_ORB);
             Paint();  // a resposta entra e é revelada aos poucos
             ui::FrameClock(h, WM_SIRI_FRAME, true);
         }
@@ -685,22 +1030,31 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         float x = GET_X_LPARAM(l) / sc - M, y = GET_Y_LPARAM(l) / sc - M;
         Log(L"siri: clique em %.0f,%.0f (campo %d, microfone %.0f,%.0f-%.0f,%.0f)", x, y, g_entrada, g_mic.left, g_mic.top, g_mic.right, g_mic.bottom);
         if (g_entrada && x >= g_mic.left && x <= g_mic.right && y >= g_mic.top && y <= g_mic.bottom) {
-            if (voz::Ouvindo()) voz::Parar();
-            else { voz::Ouvir(h, WM_SIRI_VOZ); ui::FrameClock(h, WM_SIRI_FRAME, true); }
+            if (voz::Ouvindo()) {
+                voz::Parar();
+                g_texto = g_voiceTarget;
+                g_voiceShown = g_voiceTarget.size();
+            } else {
+                g_texto.clear(); ResetVoiceText();
+                voz::Ouvir(h, WM_SIRI_VOZ);
+                ui::FrameClock(h, WM_SIRI_FRAME, true);
+            }
             Paint();
         }
         return 0;
     }
-    case WM_SIRI_VOZ: {  // voz.cpp: o texto enquanto fala, o final (pergunta sozinha) ou o aviso
-        std::unique_ptr<std::wstring> t((std::wstring*)l);
-        if (!g_open || !g_entrada) return 0;
-        if (w == voz::V_PARCIAL) { g_texto = *t; Paint(); }
+    case WM_SIRI_VOZ: {  // voz.cpp: hipótese word-by-word, resultado final ou aviso acionável
+        std::unique_ptr<voz::Evento> evento((voz::Evento*)l);
+        if (!evento || !voz::SessaoAtual(evento->geracao) || !g_open || !g_entrada) return 0;
+        const std::wstring& t = evento->texto;
+        if (w == voz::V_PARCIAL) { SetVoiceTarget(t); Paint(); }
         else if (w == voz::V_FINAL) {
-            if (!t->empty()) { std::wstring q = *t; siri::Perguntar(q, g_teste); }  // como a Siri: falou, perguntou
+            if (!t.empty()) { std::wstring q = t; siri::Perguntar(q, g_teste); }  // como a Siri: falou, perguntou
             else Paint();
-        } else {  // erro: aparece no painel, em vermelho
-            g_entrada = false; g_q.clear(); g_a = *t; g_erro = true; g_answerAt = anim::Now();
-            KillTimer(h, T_CURSOR);
+        } else {  // erro: aparece no painel, em vermelho, sem manter uma hipótese antiga
+            ResetVoiceText();
+            g_entrada = false; g_q.clear(); g_a = t; g_erro = true; g_answerAt = anim::Now();
+            KillTimer(h, T_CURSOR); KillTimer(h, T_ORB);
             ui::FrameClock(h, WM_SIRI_FRAME, true);
             Paint();
         }
@@ -735,11 +1089,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_TIMER: if (w == 9) { KillTimer(h, 9); Fecha(); return 0; }
         if (w == T_CURSOR) { g_cursorOn = !g_cursorOn; if (g_entrada) Paint(); else KillTimer(h, T_CURSOR); return 0; }
+        if (w == T_ORB) { if (g_busy) Paint(); else KillTimer(h, T_ORB); return 0; }
         if (w == T_PONTOS) { g_pontos++; Paint(); } return 0;
     case WM_MOUSEWHEEL: g_scroll -= GET_WHEEL_DELTA_WPARAM(w) / 120.f * 48; Paint(); return 0;
     case WM_CHAR:
         { static int n; if (n++ < 3) Log(L"siri: tecla %u (aberta %d, pensando %d, campo %d)", (unsigned)w, g_open, g_busy, g_entrada); }
         if (!g_open || g_busy) return 0;
+        if (voz::Ouvindo()) { voz::Parar(); g_texto = g_voiceTarget; g_voiceShown = g_texto.size(); }
         if (w == 13) {  // Enter: pergunta
             if (g_entrada && !g_texto.empty()) { std::wstring q = g_texto; siri::Perguntar(q, g_teste); }
             return 0;
@@ -754,6 +1110,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_KEYDOWN:
         if (w == 'V' && GetKeyState(VK_CONTROL) < 0 && !g_busy && OpenClipboard(h)) {  // colar no campo
+            if (voz::Ouvindo()) { voz::Parar(); g_texto = g_voiceTarget; g_voiceShown = g_texto.size(); }
             if (HANDLE cb = GetClipboardData(CF_UNICODETEXT)) {
                 if (auto* p = (const wchar_t*)GlobalLock(cb)) {
                     std::wstring t = p; GlobalUnlock(cb);
@@ -849,7 +1206,8 @@ void siri::Abrir(bool teste) {  // o ícone da barra: o painel com o campo para 
     if (!Ready()) return;
     if (g_open && g_entrada) { Fecha(); return; }  // clicar de novo fecha
     g_teste = teste;
-    g_entrada = true; g_texto.clear(); g_q.clear(); g_a.clear(); g_busy = false; g_erro = false; g_scroll = 0;
+    g_entrada = true; g_texto.clear(); ResetVoiceText(); g_q.clear(); g_a.clear(); g_busy = false; g_erro = false; g_scroll = 0;
+    KillTimer(g_wnd, T_ORB);
     g_num++;
     g_cursorOn = true;
     MostraPainel(teste);
@@ -862,11 +1220,20 @@ void siri::Perguntar(const std::wstring& q, bool teste) {
     if (q.empty() || !Ready()) return;
     g_teste = teste;
     if (voz::Ouvindo()) voz::Parar();
+    ResetVoiceText();
     std::wstring memoria;
     if (TrataMemoria(q, memoria)) {
         g_entrada = false; g_texto.clear(); g_q = q; g_a = memoria; g_busy = false; g_erro = false; g_scroll = 0;
         g_answerAt = anim::Now(); ++g_num;
-        KillTimer(g_wnd, T_CURSOR); KillTimer(g_wnd, T_PONTOS);
+        KillTimer(g_wnd, T_CURSOR); KillTimer(g_wnd, T_PONTOS); KillTimer(g_wnd, T_ORB);
+        MostraPainel(teste); g_answerAt = anim::Now(); Paint(); ui::FrameClock(g_wnd, WM_SIRI_FRAME, true);
+        return;
+    }
+    std::wstring acao;
+    if (TrataAcao(q, acao)) {
+        g_entrada = false; g_texto.clear(); g_q = q; g_a = acao; g_busy = false; g_erro = false; g_scroll = 0;
+        g_answerAt = anim::Now(); ++g_num;
+        KillTimer(g_wnd, T_CURSOR); KillTimer(g_wnd, T_PONTOS); KillTimer(g_wnd, T_ORB);
         MostraPainel(teste); g_answerAt = anim::Now(); Paint(); ui::FrameClock(g_wnd, WM_SIRI_FRAME, true);
         return;
     }
@@ -878,6 +1245,7 @@ void siri::Perguntar(const std::wstring& q, bool teste) {
     int num = ++g_num;
     MostraPainel(teste);
     SetTimer(g_wnd, T_PONTOS, 420, nullptr);
+    SetTimer(g_wnd, T_ORB, 33, nullptr);  // o orbe continua fluido durante a espera de rede
     HWND to = g_wnd;
     std::thread([q, historico, num, to] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
