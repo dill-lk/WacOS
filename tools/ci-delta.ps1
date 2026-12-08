@@ -23,63 +23,58 @@ $releaseTag = ''
 $archiveName = ''
 
 if ($publish) {
-    $headers = @{
-        Accept = 'application/vnd.github+json'
-        Authorization = "Bearer $env:GITHUB_TOKEN"
-        'X-GitHub-Api-Version' = '2022-11-28'
-        'User-Agent' = 'WacOS-GitHub-Actions'
-    }
-    $releases = @()
-    $page = 1
-    while ($true) {
-        $uri = "https://api.github.com/repos/$repository/releases?per_page=100&page=$page"
-        $batch = @(Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 60)
-        $releases += $batch
-        if ($batch.Count -lt 100) { break }
-        $page++
-    }
+    # Classify release assets with jq before PowerShell consumes the paginated API response,
+    # so the full-package baseline test operates on a simple, fixed-width row.
+    $releaseRows = @(& gh api --paginate "repos/$repository/releases?per_page=100" --jq '.[] | [.tag_name, (.draft | tostring), (.prerelease | tostring), (.target_commitish // ""), (any(.assets[]?; .name | test("^WacOS-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]zip$")) | tostring)] | @tsv')
+    if ($LASTEXITCODE -ne 0) { throw 'Não consegui listar as releases para encontrar o pacote completo de base.' }
 
     $highest = 17
     $baseline = $null
     $baselineNumber = -1
-    foreach ($release in $releases) {
-        $releaseTagMatch = [regex]::Match([string]$release.tag_name, '^build-(\d+)$')
+    foreach ($row in $releaseRows) {
+        $fields = [string]$row -split "`t", 5
+        if ($fields.Count -ne 5) { throw "Resposta de release inesperada ao procurar a base: $row" }
+        $releaseTag = [string]$fields[0]
+        $releaseTagMatch = [regex]::Match($releaseTag, '^build-(\d+)$')
         if (-not $releaseTagMatch.Success) { continue }
         [long]$number = 0
         if (-not [long]::TryParse($releaseTagMatch.Groups[1].Value, [ref]$number)) {
-            throw "Número de build fora do intervalo suportado na release $($release.tag_name)."
+            throw "Número de build fora do intervalo suportado na release $releaseTag."
         }
         if ($number -gt $highest) { $highest = $number }
-        $hasFullZip = -not $release.draft -and -not $release.prerelease -and
-                      @($release.assets | Where-Object { $_.name -match '^WacOS-\d{4}-\d{2}-\d{2}\.zip$' }).Count -gt 0
+        $hasFullZip = $fields[1] -eq 'false' -and $fields[2] -eq 'false' -and $fields[4] -eq 'true'
         if ($hasFullZip -and $number -gt $baselineNumber) {
-            $baseline = $release
+            $baseline = [pscustomobject]@{ tag_name = $releaseTag; target_commitish = [string]$fields[3] }
             $baselineNumber = $number
         }
     }
     # Tags também reservados por uma publicação completa ainda em andamento ocupam o número.
-    $tagPage = 1
-    while ($true) {
-        $uri = "https://api.github.com/repos/$repository/tags?per_page=100&page=$tagPage"
-        $batch = @(Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 60)
-        foreach ($tag in $batch) {
-            $tagMatch = [regex]::Match([string]$tag.name, '^build-(\d+)$')
-            if ($tagMatch.Success) {
-                [long]$number = 0
-                if (-not [long]::TryParse($tagMatch.Groups[1].Value, [ref]$number)) {
-                    throw "Número de build fora do intervalo suportado na tag $($tag.name)."
-                }
-                if ($number -gt $highest) { $highest = $number }
+    $tagNames = @(& gh api --paginate "repos/$repository/tags?per_page=100" --jq '.[].name')
+    if ($LASTEXITCODE -ne 0) { throw 'Não consegui listar as tags para escolher a próxima versão delta.' }
+    foreach ($tagName in $tagNames) {
+        $tagMatch = [regex]::Match([string]$tagName, '^build-(\d+)$')
+        if ($tagMatch.Success) {
+            [long]$number = 0
+            if (-not [long]::TryParse($tagMatch.Groups[1].Value, [ref]$number)) {
+                throw "Número de build fora do intervalo suportado na tag $tagName."
             }
+            if ($number -gt $highest) { $highest = $number }
         }
-        if ($batch.Count -lt 100) { break }
-        $tagPage++
     }
-    if (-not $baseline) { throw 'Não encontrei uma release completa WacOS-AAAA-MM-DD.zip para servir de base ao delta.' }
+    if (-not $baseline) {
+        $releaseSummary = @($releaseRows | ForEach-Object { ($_ -split "`t", 5)[0..4] -join ' ' })
+        throw "Não encontrei uma release completa WacOS-AAAA-MM-DD.zip para servir de base ao delta. Releases vistas: $($releaseSummary -join '; ')"
+    }
 
     $baseTag = [string]$baseline.tag_name
     $baseSha = [string]$baseline.target_commitish
     if ($baseSha -notmatch '^[0-9a-fA-F]{40}$') {
+        $headers = @{
+            Accept = 'application/vnd.github+json'
+            Authorization = "Bearer $env:GITHUB_TOKEN"
+            'X-GitHub-Api-Version' = '2022-11-28'
+            'User-Agent' = 'WacOS-GitHub-Actions'
+        }
         $commit = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repository/commits/$baseTag" -Headers $headers -TimeoutSec 60
         $baseSha = [string]$commit.sha
     }
