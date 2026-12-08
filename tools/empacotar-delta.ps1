@@ -96,7 +96,8 @@ try {
     } finally {
         $archive.Dispose()
     }
-    Write-Host ("Delta criado: {0} ({1:N1} MB); {2} binários, base {3}." -f $zipPath, (Get-Item $zipPath).Length / 1048576, $manifestBinaries.Count, $BaseTag)
+    $zipSizeMB = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1048576, 1)
+    Write-Host "Delta criado: $zipPath ($($zipSizeMB) MB); $($manifestBinaries.Count) binários, base $($BaseTag)."
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }

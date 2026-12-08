@@ -40,12 +40,13 @@ jobs:
         run: |
           & .\tools\ci-delta.ps1
 
-      - name: Build
-        shell: cmd
+      - name: Build changed targets
+        if: ${{ steps.delta.outputs.has_binaries == 'true' }}
+        shell: pwsh
+        env:
+          BINARIES_JSON: ${{ steps.delta.outputs.binaries_json }}
         run: |
-          call build.cmd || exit /b 1
-          call build.cmd janelas || exit /b 1
-          call build.cmd dialogo || exit /b 1
+          & .\tools\build-delta.ps1 -BinariesJson $env:BINARIES_JSON
 
       - name: Select release version
         if: ${{ steps.delta.outputs.should_release == 'true' }}
@@ -111,6 +112,24 @@ jobs:
           } finally {
             $archive.Dispose()
           }
+
+      - name: Smoke-test delta packaging on non-release builds
+        if: ${{ steps.delta.outputs.publish != 'true' && steps.delta.outputs.has_package_changes == 'true' }}
+        shell: pwsh
+        env:
+          BINARIES_JSON: ${{ steps.delta.outputs.binaries_json }}
+          EXTRA_FILES_JSON: ${{ steps.delta.outputs.extra_files_json }}
+          TARGET_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ steps.delta.outputs.base_sha }}
+        run: |
+          $binaries = @($env:BINARIES_JSON | ConvertFrom-Json | Where-Object { $_ })
+          $extraFiles = @($env:EXTRA_FILES_JSON | ConvertFrom-Json | Where-Object { $_ })
+          $zip = Join-Path $env:RUNNER_TEMP 'WacOS-Delta-Smoke.zip'
+          & .\tools\empacotar-delta.ps1 -Binaries $binaries -ExtraFiles $extraFiles -Zip $zip `
+            -Tag 'build-999999' -Sha $env:TARGET_SHA -Date (Get-Date -Format 'yyyy-MM-dd HH:mm') `
+            -BaseTag 'build-0' -BaseSha $env:BASE_SHA
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The delta packaging smoke test did not create its ZIP.' }
+          Write-Host 'Delta packager smoke test passed; no release was published.'
 
       - name: Publish GitHub delta release
         if: ${{ steps.delta.outputs.should_release == 'true' }}
