@@ -85,7 +85,7 @@ const UINT_PTR T_SEARCH = 1, T_CARET = 2, T_ICONS = 3, T_REGRAB = 4, T_VOZ = 5;
 // issue #321: clicar no campo de texto de outro app às vezes não desativa o Spotlight (o Windows não manda o
 // WM_ACTIVATE): enquanto aberto, confere a janela da frente e fecha quando ela é de outro programa
 const UINT_PTR T_FRENTE = 9;
-const UINT WM_SP_VOZ = WM_APP + 66;  // voz.cpp: o texto falado (ditado pelo microfone do campo)
+const UINT WM_SP_VOZ = WM_APP + 66, WM_SP_SIRI_VOZ = WM_APP + 67;  // ditado da busca e voz direta para a Siri
 
 enum Kind { K_APP, K_SETTING, K_DOC, K_FOLDER, K_IMAGE, K_MEDIA, K_OTHER, K_CALC, K_WEB, K_AI };  // K_AI: Perguntar à Siri (issue #39)
 
@@ -1113,7 +1113,8 @@ void ModeChanged() {
 bool g_appsList;     // apps em lista em vez de grade (botão ⋯)
 std::vector<D2D1_RECT_F> g_chipR;
 D2D1_RECT_F g_moreR{};
-D2D1_RECT_F g_micR{};  // o microfone do campo (o clique: ditar a busca)
+D2D1_RECT_F g_micR{};  // microfone: ditar a busca
+D2D1_RECT_F g_siriR{}; // símbolo Siri ao lado: ditar uma pergunta e abrir a resposta sem usar a barra de menus
 
 bool ModePanel() { return (SpotLiquid() || (g_spotStyle == SP_SEQUOIA && g_mode == 1)) && g_mode >= 1 && g_mode <= 3; }
 bool GoldenAppsHeader() { return !SpotGolden() || g_mode != 1 || !g_query.empty(); }
@@ -1700,6 +1701,20 @@ void PaintLeopard() {
     br->SetColor(D2D1::ColorF(0, 0, 0, 0.9f));
     dc->DrawTextW(g_query.c_str(), (UINT32)g_query.size(), tfN, tr, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     if (g_caretOn && !g_selAll) dc->FillRectangle(D2D1::RectF(tr.left + tw + 0.5f, f.top + 4, tr.left + tw + 1.5f, f.bottom - 4), br);
+    g_micR = {};
+    g_siriR = {};
+    if (g_query.empty() && g_mode == 0 && !voz::Ouvindo()) {
+        const float sx = f.right - 17.f, cy = FIELD_H / 2;
+        g_siriR = D2D1::RectF(sx - 17.f, cy - 16.f, sx + 17.f, cy + 16.f);
+        br->SetColor(D2D1::ColorF(0.42f, 0.25f, 0.82f, 0.12f));
+        dc->FillEllipse(D2D1::Ellipse({ sx, cy }, 10.f, 10.f), br);
+        br->SetColor(D2D1::ColorF(0.38f, 0.22f, 0.76f, 0.96f));
+        if (!simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(sx - 7.f, cy - 7.f, sx + 7.f, cy + 7.f), br)) {
+            dc->FillEllipse(D2D1::Ellipse({ sx - 2.f, cy }, 2.7f, 4.5f), br);
+            br->SetColor(D2D1::ColorF(0.18f, 0.62f, 0.92f, 0.96f));
+            dc->FillEllipse(D2D1::Ellipse({ sx + 2.f, cy }, 2.7f, 4.5f), br);
+        }
+    }
     // a lista
     if (H > FIELD_H + 2) {
         float top = ListTop();
@@ -1867,9 +1882,11 @@ void Paint() {
     static IDWriteTextFormat* tfFieldGG = ui::Format(22, DWRITE_FONT_WEIGHT_NORMAL);
     IDWriteTextFormat* const tfF = gg && tfFieldGG ? tfFieldGG : g_tfField;
     g_micR = {};
+    g_siriR = {};
     bool ouvindo = voz::Ouvindo();
+    const bool compactVoice = Compact() && g_reveal;  // no Tahoe, os botões de voz ficam dentro da cápsula, não nos círculos de modo
     if ((g_query.empty() && g_mode == 0) || ouvindo) {  // microfone (contorno) à direita: clique dita a busca. macOS 27: a ~50 da borda
-        float mx = gg ? fpw - 50 - 18 : fpw - 36, my = FIELD_H / 2;
+        float mx = gg ? fpw - 50 - 18 : compactVoice ? PillW() - 36.f : fpw - 36.f, my = FIELD_H / 2;
         g_micR = D2D1::RectF(mx - 18 + (gg ? fx0 + 18 : 0), my - 18, mx + 18 + (gg ? fx0 + 18 : 0), my + 18);  // o clique é sem o deslocamento do desenho
         if (ouvindo) {
             float k = 0.5f + 0.5f * (float)std::sin(anim::Now() / 220.0);
@@ -1894,6 +1911,20 @@ void Paint() {
         if (fac) fac->Release();
         dc->DrawLine({ mx, my + 5 }, { mx, my + 10 }, br, 1.6f);
         dc->DrawLine({ mx - 4, my + 10.5f }, { mx + 4, my + 10.5f }, br, 1.6f);
+
+        // Um segundo alvo, independente do microfone de busca: a voz vai direto para a Siri (sem barra de menus).
+        if (g_query.empty() && g_mode == 0 && !ouvindo) {
+            const float sx = mx - 40.f;
+            g_siriR = D2D1::RectF(sx - 18 + (gg ? fx0 + 18 : 0), my - 18, sx + 18 + (gg ? fx0 + 18 : 0), my + 18);
+            br->SetColor(D2D1::ColorF(0.42f, 0.25f, 0.82f, 0.16f));
+            dc->FillEllipse(D2D1::Ellipse({ sx, my }, 14.f, 14.f), br);
+            br->SetColor(D2D1::ColorF(0.76f, 0.62f, 1.f, 0.98f));
+            if (!simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(sx - 10, my - 10, sx + 10, my + 10), br)) {
+                dc->FillEllipse(D2D1::Ellipse({ sx - 3, my }, 4, 7), br);
+                br->SetColor(D2D1::ColorF(0.31f, 0.78f, 1.f, 0.96f));
+                dc->FillEllipse(D2D1::Ellipse({ sx + 3, my }, 4, 7), br);
+            }
+        }
     }
     if (g_query.empty()) {
         Text(dc, ModeName(g_mode), tfF, field, br, pf.place);
@@ -1938,7 +1969,7 @@ void Paint() {
         if (gg) { g_moreR.left += fx0 + 18; g_moreR.right += fx0 + 18; }  // o clique é sem o deslocamento do desenho
     } else g_moreR = {};
     dc->SetTransform(fieldOld);
-    } else { g_moreR = {}; g_micR = {}; }
+    } else { g_moreR = {}; g_micR = {}; g_siriR = {}; }
     const float panelTop = gg ? GoldenPanelTop() : FIELD_H + GG_GAP;
     if (gg && !showHeader && H > 1.5f) liquid::Rim(dc, D2D1::RectF(0, 0, W, H), 30, ui::Dark(), 0.8f);
     if (gg && !showHeader && H > panelTop + 1.5f) {
@@ -2695,15 +2726,25 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete v;
         return 0;
     }
-    case WM_SP_VOZ: {  // voz.cpp: o texto enquanto fala e o final viram a busca; um aviso vira a busca também (em cinza não dá)
+    case WM_SP_VOZ:
+    case WM_SP_SIRI_VOZ: {  // busca falada ou pergunta falada enviada direto para a Siri
+        const bool perguntarSiri = m == WM_SP_SIRI_VOZ;
         std::unique_ptr<voz::Evento> evento((voz::Evento*)l);
         if (!evento || !voz::SessaoAtual(evento->geracao) || !g_open) return 0;
         const std::wstring& t = evento->texto;
         if (w == voz::V_PARCIAL || w == voz::V_FINAL) {
-            if (!t.empty() || w == voz::V_FINAL) {
-                if (!t.empty()) { g_query = t; g_selAll = false; QueryChanged(); }
+            if (!t.empty()) { g_query = t; g_selAll = false; QueryChanged(); }
+            if (w == voz::V_FINAL) {
+                KillTimer(h, T_VOZ);
+                if (perguntarSiri && !t.empty()) {
+                    std::wstring pergunta = t;
+                    Log(L"spotlight: pergunta falada enviada à Siri (%zu letras)", pergunta.size());
+                    g_query.clear(); g_selAll = false;
+                    Close();
+                    siri::Perguntar(pergunta);
+                    return 0;
+                }
             }
-            if (w == voz::V_FINAL) KillTimer(h, T_VOZ);
         } else {
             KillTimer(h, T_VOZ);
             Log(L"spotlight: ditado: %ls", t.c_str());
@@ -2830,8 +2871,23 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
+        auto pt = Pt(l);
+        auto in = [&](D2D1_RECT_F r) { return pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom; };
+        // Primeiro os alvos de voz: durante a animação dos círculos o retângulo ainda pode ser o da posição antiga.
+        if (g_siriR.right > g_siriR.left && in(g_siriR)) {  // Siri no Spotlight: fala uma pergunta, sem depender da barra de menus
+            g_query.clear(); g_selAll = false;
+            voz::Ouvir(h, WM_SP_SIRI_VOZ);
+            SetTimer(h, T_VOZ, 50, nullptr);
+            Paint();
+            return 0;
+        }
+        if (g_micR.right > g_micR.left && in(g_micR)) {  // microfone: dita a busca (de novo: para)
+            if (voz::Ouvindo()) { voz::Parar(); KillTimer(h, T_VOZ); }
+            else { voz::Ouvir(h, WM_SP_VOZ); SetTimer(h, T_VOZ, 50, nullptr); }
+            Paint();
+            return 0;
+        }
         if (Compact() && g_reveal) {  // Tahoe: os círculos ao lado da cápsula
-            auto pt = Pt(l);
             for (int i = 0; i < 4; i++) {
                 auto c = CircleRect(i);
                 if (pt.x < c.left || pt.x >= c.right || pt.y >= FIELD_H) continue;
@@ -2855,15 +2911,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         if (Pt(l).y > g_h) { Close(); return 0; }  // abaixo do painel (a janela é maior que ele): fecha, como clicar fora
         {
-            auto pt = Pt(l);
-            auto in = [&](D2D1_RECT_F r) { return pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom; };
             if (g_moreR.right > g_moreR.left && in(g_moreR)) { g_appsList = !g_appsList; g_scroll = 0; ModeChanged(); Refresh(); return 0; }  // grade ↔ lista
-            if (g_micR.right > g_micR.left && in(g_micR)) {  // o microfone: dita a busca (de novo: para)
-                if (voz::Ouvindo()) { voz::Parar(); KillTimer(h, T_VOZ); }
-                else { voz::Ouvir(h, WM_SP_VOZ); SetTimer(h, T_VOZ, 50, nullptr); }
-                Paint();
-                return 0;
-            }
             float chipTop = SpotGolden() ? GoldenContentTop() : FIELD_H;
             if (HasChips() && pt.y > chipTop && pt.y < ListTop()) {  // filtros
                 for (int c = 0; c < (int)g_chipR.size(); c++)
@@ -2921,14 +2969,18 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSEMOVE: {
+        const D2D1_POINT_2F np = Pt(l);
         if (SpotLiquid() && g_open) {  // o brilho do círculo sob o ponteiro segue o mouse
-            D2D1_POINT_2F np = Pt(l);
             bool was = g_spHover.y >= 0 && g_spHover.y < FIELD_H, now = np.y < FIELD_H;
             g_spHover = np;
             if ((was || now) && g_reveal && !GooAnimating()) Animate();  // a luz persegue o ponteiro (Step)
         }
-        if (SpotLiquid() && g_open && !g_reveal && g_query.empty() && g_mode == 0 && Pt(l).y < FIELD_H + 8) {
-            // Tahoe: o ponteiro em cima da cápsula solta os círculos (a gosma)
+        auto dentroDoAlvo = [&](D2D1_RECT_F r) {
+            return r.right > r.left && np.x >= r.left && np.x < r.right && np.y >= r.top && np.y < r.bottom;
+        };
+        const bool sobreBotaoDeVoz = dentroDoAlvo(g_siriR) || dentroDoAlvo(g_micR);
+        if (SpotLiquid() && g_open && !g_reveal && g_query.empty() && g_mode == 0 && np.y < FIELD_H + 8 && !sobreBotaoDeVoz) {
+            // Tahoe: o ponteiro em cima da cápsula solta os círculos, exceto sobre os botões de voz.
             g_reveal = true;
             g_revealAt = anim::Now();
             g_broken = 0;

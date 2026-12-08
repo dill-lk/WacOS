@@ -76,23 +76,41 @@ void voz::Ouvir(HWND to, UINT msg) {
                 winrt::init_apartment(winrt::apartment_type::multi_threaded);
                 apartment = true;
                 const std::wstring tag = IdiomaDeFala();
-                sr::SpeechRecognizer rec = tag.empty() ? sr::SpeechRecognizer()
-                    : sr::SpeechRecognizer(winrt::Windows::Globalization::Language(tag));
-                rec.Timeouts().InitialSilenceTimeout(std::chrono::seconds(8));
-                rec.Timeouts().EndSilenceTimeout(std::chrono::milliseconds(1100));
-                // Sem uma restrição Dictation a compilação pode parecer bem-sucedida, mas a fala livre termina vazia.
-                rec.Constraints().Append(sr::SpeechRecognitionTopicConstraint(sr::SpeechRecognitionScenario::Dictation, L"dictation"));
-                rec.HypothesisGenerated([to, msg, gen](auto const&, sr::SpeechRecognitionHypothesisGeneratedEventArgs const& a) {
-                    Manda(to, msg, gen, voz::V_PARCIAL, a.Hypothesis().Text().c_str());
-                });
-
-                auto compilado = rec.CompileConstraintsAsync().get();
+                bool idiomaPadrao = tag.empty();
+                sr::SpeechRecognizer rec{ nullptr };
+                try {
+                    rec = tag.empty() ? sr::SpeechRecognizer()
+                        : sr::SpeechRecognizer(winrt::Windows::Globalization::Language(tag));
+                } catch (winrt::hresult_error const&) {
+                    if (tag.empty()) throw;
+                    Log(L"voz: idioma %ls indisponível; tentando o idioma de fala do Windows", tag.c_str());
+                    rec = sr::SpeechRecognizer();
+                    idiomaPadrao = true;
+                }
+                auto prepara = [&](sr::SpeechRecognizer& reconhecedor) {
+                    reconhecedor.Timeouts().InitialSilenceTimeout(std::chrono::seconds(8));
+                    reconhecedor.Timeouts().EndSilenceTimeout(std::chrono::milliseconds(1100));
+                    // Sem a restrição Dictation, a fala livre pode compilar e ainda voltar vazia.
+                    reconhecedor.Constraints().Append(sr::SpeechRecognitionTopicConstraint(sr::SpeechRecognitionScenario::Dictation, L"dictation"));
+                    reconhecedor.HypothesisGenerated([to, msg, gen](auto const&, sr::SpeechRecognitionHypothesisGeneratedEventArgs const& a) {
+                        Manda(to, msg, gen, voz::V_PARCIAL, a.Hypothesis().Text().c_str());
+                    });
+                    return reconhecedor.CompileConstraintsAsync().get();
+                };
+                auto compilado = prepara(rec);
+                if (compilado.Status() != sr::SpeechRecognitionResultStatus::Success && !idiomaPadrao && gen == g_gen.load()) {
+                    Log(L"voz: o reconhecimento não preparou em %ls; tentando o idioma de fala padrão", tag.c_str());
+                    rec = sr::SpeechRecognizer();
+                    idiomaPadrao = true;
+                    compilado = prepara(rec);
+                }
                 if (compilado.Status() != sr::SpeechRecognitionResultStatus::Success) {
-                    Log(L"voz: não preparou o reconhecimento (%d, %ls)", (int)compilado.Status(), tag.c_str());
-                    Manda(to, msg, gen, voz::V_ERRO,
-                          Tr(L"Não consegui preparar o reconhecimento de fala do Windows neste idioma."));
+                    Log(L"voz: não preparou o reconhecimento (%d, %ls)", (int)compilado.Status(), idiomaPadrao ? L"padrão do Windows" : tag.c_str());
+                    wchar_t aviso[256]{};
+                    swprintf_s(aviso, Tr(L"Não consegui preparar o reconhecimento de fala do Windows (estado %d). Confira o idioma instalado e o reconhecimento online."), (int)compilado.Status());
+                    Manda(to, msg, gen, voz::V_ERRO, aviso);
                 } else if (gen == g_gen.load()) {
-                    Log(L"voz: ouvindo (%ls)", tag.empty() ? L"idioma de fala do Windows" : tag.c_str());
+                    Log(L"voz: ouvindo (%ls)", idiomaPadrao ? L"idioma de fala do Windows" : tag.c_str());
                     auto op = rec.RecognizeAsync();  // operação local: outra escuta nunca pode trocar o que este .get() aguarda
                     bool atual = false;
                     {
@@ -105,11 +123,16 @@ void voz::Ouvir(HWND to, UINT msg) {
                         const auto estado = r.Status();
                         std::wstring texto = r.Text().c_str();
                         Log(L"voz: %zu letras (estado %d)", texto.size(), (int)estado);
-                        if (estado == sr::SpeechRecognitionResultStatus::Success && !texto.empty())
+                        if (estado == sr::SpeechRecognitionResultStatus::Success && !texto.empty()) {
                             Manda(to, msg, gen, voz::V_FINAL, texto);
-                        else
+                        } else if (estado == sr::SpeechRecognitionResultStatus::Success) {
                             Manda(to, msg, gen, voz::V_ERRO,
-                                  Tr(L"Não ouvi uma frase. Confira o microfone e o reconhecimento de fala online do Windows, depois tente de novo."));
+                                  Tr(L"O Windows reconheceu a sessão, mas não retornou palavras. Confira o microfone selecionado, o nível de entrada e o reconhecimento de fala online, depois tente de novo."));
+                        } else {
+                            wchar_t aviso[256]{};
+                            swprintf_s(aviso, Tr(L"O reconhecimento de fala do Windows falhou (estado %d). Confira o microfone e o reconhecimento online."), (int)estado);
+                            Manda(to, msg, gen, voz::V_ERRO, aviso);
+                        }
                     }
                 }
             } catch (winrt::hresult_canceled const&) {
@@ -118,7 +141,7 @@ void voz::Ouvir(HWND to, UINT msg) {
                 const unsigned hr = (unsigned)e.code();
                 Log(L"voz: erro 0x%08X %ls", hr, e.message().c_str());
                 if (hr == 0x80045509) {  // SPERR_SPEECH_PRIVACY_POLICY_NOT_ACCEPTED
-                    if (gen == g_gen.load()) shell::Abrir(L"open", L"ms-settings:privacy-speech", nullptr, nullptr, SW_SHOWNORMAL);
+                    // Não rouba o foco: abrir Ajustes aqui fecha a Siri e esconde a própria instrução de correção.
                     Manda(to, msg, gen, voz::V_PRIVACIDADE,
                           Tr(L"Para ditar, ligue o \"Reconhecimento de fala online\" em Configurações > Privacidade e Segurança > Fala."));
                 } else if (hr == 0x80070005) {

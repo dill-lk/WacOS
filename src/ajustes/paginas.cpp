@@ -1777,7 +1777,7 @@ static void SiriBuscaModelos(int prov) {
 }
 Page Inteligencia() {
     Page p;
-    p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Siri", L"Pergunte pelo Spotlight: digite a pergunta e escolha \"Perguntar à Siri\". A Siri usa um serviço de IA com a sua própria chave, um modelo no próprio PC ou um app de IA que já está instalado.")));
+    p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Siri", L"No Spotlight, toque no ícone da Siri para perguntar por voz sem usar a Barra de Menus; ou digite e escolha \"Perguntar à Siri\". Configure um serviço de IA, um modelo no PC ou um app já instalado.")));
     const auto& provs = siri::Provedores();
     int prov = std::clamp(_wtoi(Setting(L"siri_provedor", L"0").c_str()), 0, (int)provs.size() - 1);
     std::vector<std::wstring> nomes;
