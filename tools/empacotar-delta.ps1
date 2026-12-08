@@ -32,6 +32,9 @@ function Copy-PackageFile([string]$SourceRelative, [string]$DestinationRelative)
 
 try {
     if ($Binaries.Count -eq 0 -and $ExtraFiles.Count -eq 0) { throw 'O delta não contém nenhum arquivo atualizado.' }
+    if ($Binaries -notcontains 'WacOSShell.exe') {
+        throw 'Todo delta precisa incluir bin/WacOSShell.exe: o atualizador da build-18 usa esse arquivo para reconhecer o pacote.'
+    }
     if ($Tag -notmatch '^build-\d+$' -or $BaseTag -notmatch '^build-\d+$') { throw 'A etiqueta do delta ou da base não é build-N.' }
     if ($Sha -notmatch '^[0-9a-fA-F]{40}$' -or $BaseSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'O SHA do delta ou da base não é válido.' }
 
