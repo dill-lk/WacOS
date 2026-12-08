@@ -117,134 +117,6 @@ $extraFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]
 function Add-Binaries([string[]]$Names) { foreach ($name in $Names) { [void]$script:binaries.Add($name) } }
 function Add-Extra([string]$Path) { [void]$script:extraFiles.Add($Path.Replace('\', '/')) }
 
-# Build-driver edits should not force every app into a delta when they only change target routing.
-# Compare compiler recipes and shared flags against the selected base; resource-generator metadata is per-program.
-function Get-GitFileText([string]$Revision, [string]$Path) {
-    $lines = @(& git show "$($Revision):$Path" 2>$null)
-    if ($LASTEXITCODE -ne 0) { return $null }
-    return (([string]::Join("`n", [string[]]$lines)) -replace '^\uFEFF', '')
-}
-function Get-NormalizedLines([string]$Text, [string]$Pattern) {
-    @($Text -split '\r?\n' | Where-Object { $_ -match $Pattern } |
-        ForEach-Object { ($_ -replace '\s+', ' ').Trim().ToLowerInvariant() } | Sort-Object -Unique)
-}
-function Get-DifferentLines([string[]]$OldLines, [string[]]$NewLines) {
-    @((Compare-Object -ReferenceObject @($OldLines) -DifferenceObject @($NewLines) |
-        ForEach-Object { [string]$_.InputObject }) | Sort-Object -Unique)
-}
-function Get-LiteralResourceNames([string]$Text) {
-    $names = @()
-    foreach ($line in ($Text -split '\r?\n')) {
-        $match = [regex]::Match($line, '^\s*for\s+%%n\s+in\s+\((?<names>[^)]*)\)\s+do\s+\(', 'IgnoreCase')
-        if ($match.Success -and $match.Groups['names'].Value -notmatch '%') {
-            $names += @($match.Groups['names'].Value -split '\s+' | Where-Object { $_ })
-        }
-    }
-    @($names | Sort-Object -Unique)
-}
-function Add-BuildCommandImpacts([string]$OldText, [string]$NewText) {
-    $settingsPattern = '(?i)^\s*(?:set\s+"?(?:VSDIR|CFLAGS|LIBS|LFLAGS|RES)\b|call\s+.*vcvars(?:64|all)\.bat|if\s+not\s+exist\s+"%VSDIR%)'
-    $settingChanges = @(Get-DifferentLines (Get-NormalizedLines $OldText $settingsPattern) (Get-NormalizedLines $NewText $settingsPattern))
-    if ($settingChanges.Count -gt 0) { Add-Binaries $allBuildBinaries; return }
-
-    $rcChanges = @(Get-DifferentLines (Get-NormalizedLines $OldText '(?i)^\s*rc\s+') (Get-NormalizedLines $NewText '(?i)^\s*rc\s+'))
-    if ($rcChanges.Count -gt 0) { Add-Binaries $allBuildBinaries; return }
-
-    $unmapped = $false
-    $resourceChanges = @(Get-DifferentLines (Get-LiteralResourceNames $OldText) (Get-LiteralResourceNames $NewText))
-    foreach ($name in $resourceChanges) {
-        if ($name -match '^(?i:WacOSWindow|WacOSGancho|DialogoMac)') { $binary = "$name.dll" }
-        else { $binary = "$name.exe" }
-        $match = @($allBuildBinaries | Where-Object { $_ -ieq $binary } | Select-Object -First 1)
-        if ($match.Count -gt 0) { Add-Binaries $match }
-        elseif ($name -ne 'DialogoMac32') { $unmapped = $true }
-    }
-
-    $clPattern = '(?i)^\s*cl\s+'
-    $compileChanges = @(Get-DifferentLines (Get-NormalizedLines $OldText $clPattern) (Get-NormalizedLines $NewText $clPattern))
-    foreach ($command in $compileChanges) {
-        if ($command -match '(?i)src\\menu\\context_menu\.cpp') {
-            Add-Binaries $contextMenuBinaries
-            continue
-        }
-        $output = [regex]::Match($command, '(?i)/fe:bin\\([^\\\s"]+)(?=[\s"]|$)')
-        if ($output.Success) {
-            $name = $output.Groups[1].Value
-            $match = @($allBuildBinaries | Where-Object { $_ -ieq $name } | Select-Object -First 1)
-            if ($match.Count -gt 0) { Add-Binaries $match }
-            else { $unmapped = $true }
-        } elseif ($command -match '(?i)/fe:bin\\ferramentas\\') {
-            continue
-        } else {
-            $unmapped = $true
-        }
-    }
-    if ($unmapped) { Add-Binaries $allBuildBinaries }
-}
-function Get-ResourceEntries([string]$Text) {
-    $block = [regex]::Match($Text, '(?ms)^\$itens\s*=\s*@\(\s*(?<body>.*?)^\)')
-    if (-not $block.Success) { return $null }
-    $entries = @{}
-    foreach ($line in ($block.Groups['body'].Value -split '\r?\n')) {
-        $trimmed = $line.Trim()
-        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-        $entry = [regex]::Match($trimmed, "^'(?<value>[^']*)',?$")
-        if (-not $entry.Success) { return $null }
-        $value = $entry.Groups['value'].Value
-        $name = ($value -split '\|', 2)[0]
-        if (-not $name) { return $null }
-        $entries[$name] = $value
-    }
-    if ($entries.Count -eq 0) { return $null }
-    return $entries
-}
-function Get-ResourceGeneratorBody([string]$Text) {
-    $marker = 'function Make-Ico'
-    $index = $Text.IndexOf($marker, [StringComparison]::Ordinal)
-    if ($index -lt 0) { return $null }
-    return ($Text.Substring($index) -replace '\r\n?', "`n")
-}
-function Get-ResourceSetup([string]$Text) {
-    $pattern = '(?i)^\s*(?:\$ErrorActionPreference\s*=|Add-Type\s+-AssemblyName\s+System\.Drawing|\$pack\s*=|New-Item\s+-ItemType\s+Directory)'
-    $lines = @(Get-NormalizedLines $Text $pattern)
-    $out = [regex]::Match($Text, '(?m)\[string\]\$Out\s*=\s*\((?<value>[^)]*)\)')
-    if (-not $out.Success) { return $null }
-    @($lines + ("out=" + $out.Groups['value'].Value.Trim().ToLowerInvariant()) | Sort-Object -Unique)
-}
-function Add-ResourceScriptImpacts([string]$OldText, [string]$NewText) {
-    $oldEntries = Get-ResourceEntries $OldText
-    $newEntries = Get-ResourceEntries $NewText
-    if ($null -eq $oldEntries -or $null -eq $newEntries -or
-        (Get-ResourceGeneratorBody $OldText) -cne (Get-ResourceGeneratorBody $NewText) -or
-        ((Get-ResourceSetup $OldText) -join '|') -cne ((Get-ResourceSetup $NewText) -join '|')) {
-        Add-Binaries $allBuildBinaries
-        return
-    }
-    $unmapped = $false
-    $names = @(@($oldEntries.Keys) + @($newEntries.Keys) | Sort-Object -Unique)
-    foreach ($name in $names) {
-        if ($oldEntries[$name] -ceq $newEntries[$name]) { continue }
-        if ($name -eq 'DialogoMac32') { continue }
-        if ($name -match '^(?i:WacOSWindow|WacOSGancho|DialogoMac)') { $binary = "$name.dll" }
-        else { $binary = "$name.exe" }
-        $match = @($allBuildBinaries | Where-Object { $_ -ieq $binary } | Select-Object -First 1)
-        if ($match.Count -gt 0) { Add-Binaries $match }
-        else { $unmapped = $true }
-    }
-    if ($unmapped) { Add-Binaries $allBuildBinaries }
-}
-function Add-BuildInputScriptImpacts([string]$Path) {
-    $oldText = Get-GitFileText $baseSha $Path
-    $file = Join-Path (Split-Path $PSScriptRoot -Parent) $Path
-    if ($null -eq $oldText -or -not (Test-Path -LiteralPath $file -PathType Leaf)) {
-        Add-Binaries $allBuildBinaries
-        return
-    }
-    $newText = [IO.File]::ReadAllText($file)
-    if ($Path -eq 'build.cmd') { Add-BuildCommandImpacts $oldText $newText }
-    else { Add-ResourceScriptImpacts $oldText $newText }
-}
-
 $runtimeTools = @(
     'tools/atualizar-github.ps1', 'tools/icones-sistema.ps1', 'tools/icones-sistema-extra.ps1',
     'tools/dialogo-desligar.ps1', 'tools/musica-registrar.ps1', 'tools/quicktime-registrar.ps1',
@@ -255,7 +127,8 @@ foreach ($rawPath in $changed) {
     if (-not $path) { continue }
 
     if ($path -in @('build.cmd', 'tools/recursos.ps1')) {
-        Add-BuildInputScriptImpacts $path
+        # CI/build orchestration is not shipped. Product source and runtime asset paths below
+        # determine the binaries/files in the delta; don't turn routing-only edits into a full build.
     } elseif ($path -match '^src/comum/') {
         # Common headers are also used by the setup UI and the 32/64-bit window-frame DLLs.
         Add-Binaries $allBuildBinaries
