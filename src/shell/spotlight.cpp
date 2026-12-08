@@ -1464,10 +1464,10 @@ float PanelH() {
     return g_rows.empty() && !HasChips() ? header : ListTop() + std::min(MAX_LIST_H - (ListTop() - header - 1), ListHeight());
 }
 
-float Sc() {
-    float size = (float)std::clamp(_wtof(shell::Setting(L"spotlight_escala", L"100").c_str()), 70.0, 130.0) / 100.f;
-    return ui::Scale(g_wnd) * size;
+float SpotlightScale() {
+    return (float)std::clamp(_wtof(shell::Setting(L"spotlight_escala", L"100").c_str()), 70.0, 130.0) / 100.f;
 }
+float Sc() { return ui::Scale(g_wnd) * SpotlightScale(); }
 
 struct Pal { D2D1_COLOR_F tint, text, text2, sep, sel, hi, card, place; };
 Pal Colors() {
@@ -3076,6 +3076,7 @@ LRESULT CALLBACK BackProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }  // namespace
 
 RECT spotlight::Lugar() { return PlaceRect(); }
+float spotlight::FatorEscala() { return SpotlightScale(); }
 float spotlight::LarguraCampo() {  // o campo do modo de busca (o Apps é mais largo, mas o campo não)
     if (SpotLeopard()) return 560.f;  // o do Leopard é um menu na ponta direita: a Siri fica com o tamanho dela
     if (!SpotLiquid()) return 720.f;

@@ -1836,7 +1836,12 @@ Page Inteligencia() {
                     if (!t.empty() && t.size() < 400 && t.find_first_of(L" \r\n\t") == std::wstring::npos && siri::GravaChave(prov, t)) SiriBuscaModelos(prov);
                     Rebuild();
                 }, k.empty() ? Tr(L"Nenhuma chave. Copie a chave e clique em Colar chave.") : siri::ChaveMascarada(k)));
-                if (!k.empty()) rows.push_back(Button(L"Apagar a chave deste PC", L"Apagar", [prov] { siri::GravaChave(prov, L""); Rebuild(); }));
+                if (!k.empty()) rows.push_back(Button(L"Apagar a chave deste PC", L"Apagar", [prov] {
+                    if (!Confirm(L"Apagar a chave da API?", L"Remover a chave deste PC?",
+                                 L"Será necessário colar a chave novamente para usar este serviço.", L"Apagar", L"Cancelar")) return;
+                    if (!siri::GravaChave(prov, L"")) { Notice(L"Chave da API", L"Não consegui apagar a chave.", L"Tente novamente."); return; }
+                    Rebuild();
+                }));
                 nota = std::wstring(Tr(L"Pegue a chave no site do serviço e use \"Colar chave\". A chave fica cifrada nesta conta do Windows, e as perguntas vão direto do PC para o serviço.")) + L" " + pv.site;
             } else nota = std::wstring(Tr(L"Roda no próprio PC: as perguntas não saem dele. Abra o app antes de perguntar.")) + L" " + pv.site;
         }
@@ -1860,6 +1865,29 @@ Page Inteligencia() {
             }
             ShellExecuteW(nullptr, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }, det) }, L"", Tr(L"Vão junto com cada pergunta, em qualquer serviço (inclusive os modelos no PC).")));
+    }
+    {
+        const auto memorias = siri::Memorias();
+        const wchar_t* contagem = memorias.size() == 1 ? L"fato salvo neste PC." : L"fatos salvos neste PC.";
+        const std::wstring resumo = memorias.empty() ? std::wstring(Tr(L"Nenhuma memória salva."))
+            : std::to_wstring(memorias.size()) + L" " + Tr(contagem);
+        Row abrir = Button(L"Memória da Siri", L"Abrir…", [] {
+            const std::wstring f = siri::ArquivoMemoria();
+            if (f.empty()) { Notice(L"Memória da Siri", L"Não consegui localizar a pasta de dados local.", L""); return; }
+            if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES && !siri::GravaMemorias({})) {
+                Notice(L"Memória da Siri", L"Não consegui criar o arquivo de memória.", f);
+                return;
+            }
+            if ((INT_PTR)ShellExecuteW(nullptr, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32)
+                Notice(L"Memória da Siri", L"Não consegui abrir o arquivo de memória.", f);
+        }, resumo);
+        Row apagar = Button(L"Apagar memória salva", L"Apagar", [] {
+            if (!Confirm(L"Apagar a memória da Siri?", L"Todos os fatos guardados serão removidos.",
+                         L"As instruções personalizadas não serão alteradas.", L"Apagar", L"Cancelar")) return;
+            if (siri::ApagaMemoria()) Rebuild();
+            else Notice(L"Memória da Siri", L"Não consegui apagar o arquivo.", siri::ArquivoMemoria());
+        }, L"Apaga só os fatos salvos explicitamente.");
+        p.groups.push_back(G({ abrir, apagar }, L"Memória", L"Diga ‘lembre que…’ para salvar um fato, ‘o que você lembra?’ para consultá-los ou ‘esqueça…’ para remover um. Os fatos ficam em um arquivo de texto local neste PC e são enviados como contexto ao serviço de IA selecionado. As conversas comuns não são salvas em disco."));
     }
     p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Assistente e Fala", L"No Windows, o assistente é o Copilot e o reconhecimento de fala fica nos ajustes de Fala.")));
     p.groups.push_back(G({ Uri(L"Copilot", L"ms-copilot:", 0xE99A, C_PURPLE), Uri(L"Fala", L"ms-settings:speech", 0xE720, C_GRAY) }));
