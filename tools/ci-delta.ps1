@@ -199,11 +199,13 @@ foreach ($rawPath in $changed) {
 
 $binaryList = @($binaries | Sort-Object)
 $extraList = @($extraFiles | Sort-Object)
-$shouldRelease = $publish -and ($binaryList.Count -gt 0 -or $extraList.Count -gt 0)
+$hasPackageChanges = $binaryList.Count -gt 0 -or $extraList.Count -gt 0
+$shouldRelease = $publish -and $hasPackageChanges
 $binaryPaths = @($binaryList | ForEach-Object { "bin/$_" })
 if ($binaryList.Count -gt 0) { $binaryPaths += 'bin/versao.txt' }
 
 Set-Output 'publish' ([string]$publish).ToLowerInvariant()
+Set-Output 'has_package_changes' ([string]$hasPackageChanges).ToLowerInvariant()
 Set-Output 'should_release' ([string]$shouldRelease).ToLowerInvariant()
 Set-Output 'has_binaries' ([string]($binaryList.Count -gt 0)).ToLowerInvariant()
 Set-Output 'base_tag' $baseTag

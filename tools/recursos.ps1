@@ -1,7 +1,10 @@
 ﻿# Gera os recursos de cada programa: ícone (.ico feito do PNG do pacote em icones\sequoia) e VERSIONINFO
 # com o nome em inglês que o Gerenciador de Tarefas mostra. Chamado pelo build.cmd; saída em bin\obj\res.
 # Sem o pacote de ícones (pasta icones\sequoia), gera só a versão (o .exe fica com o ícone padrão).
-param([string]$Out = (Join-Path $PSScriptRoot '..\bin\obj\res'))
+param(
+    [string]$Out = (Join-Path $PSScriptRoot '..\bin\obj\res'),
+    [string]$NamesCsv = ''
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $pack = Join-Path $PSScriptRoot '..\icones\sequoia'
@@ -39,6 +42,16 @@ $itens = @(
     'DialogoMac|WacOS Open and Save Dialogs|',
     'DialogoMac32|WacOS Open and Save Dialogs (32-bit)|'
 )
+
+if ($NamesCsv) {
+    $requested = @($NamesCsv -split '[,;\s]+' | Where-Object { $_ } | Sort-Object -Unique)
+    $known = @($itens | ForEach-Object { ($_ -split '\|', 2)[0] })
+    $unknown = @($requested | Where-Object { $_ -notin $known })
+    if ($unknown.Count -gt 0) { throw "Programas sem recursos conhecidos: $($unknown -join ', ')" }
+    $requestedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $requested) { [void]$requestedSet.Add($name) }
+    $itens = @($itens | Where-Object { $requestedSet.Contains(($_ -split '\|', 2)[0]) })
+}
 
 # .ico com várias resoluções, cada uma guardada como PNG (aceito desde o Vista)
 function Make-Ico([string]$png, [string]$ico) {
