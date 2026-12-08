@@ -43,8 +43,12 @@ if ($publish) {
     $baseline = $null
     $baselineNumber = -1
     foreach ($release in $releases) {
-        if ($release.tag_name -notmatch '^build-(\d+)$') { continue }
-        $number = [int]$Matches[1]
+        $releaseTagMatch = [regex]::Match([string]$release.tag_name, '^build-(\d+)$')
+        if (-not $releaseTagMatch.Success) { continue }
+        [long]$number = 0
+        if (-not [long]::TryParse($releaseTagMatch.Groups[1].Value, [ref]$number)) {
+            throw "Número de build fora do intervalo suportado na release $($release.tag_name)."
+        }
         if ($number -gt $highest) { $highest = $number }
         $hasFullZip = -not $release.draft -and -not $release.prerelease -and
                       @($release.assets | Where-Object { $_.name -match '^WacOS-\d{4}-\d{2}-\d{2}\.zip$' }).Count -gt 0
@@ -59,8 +63,12 @@ if ($publish) {
         $uri = "https://api.github.com/repos/$repository/tags?per_page=100&page=$tagPage"
         $batch = @(Invoke-RestMethod -Method Get -Uri $uri -Headers $headers -TimeoutSec 60)
         foreach ($tag in $batch) {
-            if ($tag.name -match '^build-(\d+)$') {
-                $number = [int]$Matches[1]
+            $tagMatch = [regex]::Match([string]$tag.name, '^build-(\d+)$')
+            if ($tagMatch.Success) {
+                [long]$number = 0
+                if (-not [long]::TryParse($tagMatch.Groups[1].Value, [ref]$number)) {
+                    throw "Número de build fora do intervalo suportado na tag $($tag.name)."
+                }
                 if ($number -gt $highest) { $highest = $number }
             }
         }
