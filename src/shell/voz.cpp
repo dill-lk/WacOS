@@ -126,8 +126,22 @@ void voz::Ouvir(HWND to, UINT msg) {
                         if (estado == sr::SpeechRecognitionResultStatus::Success && !texto.empty()) {
                             Manda(to, msg, gen, voz::V_FINAL, texto);
                         } else if (estado == sr::SpeechRecognitionResultStatus::Success) {
+                            Log(L"voz: a sessão terminou sem palavras reconhecidas");
                             Manda(to, msg, gen, voz::V_ERRO,
-                                  Tr(L"O Windows reconheceu a sessão, mas não retornou palavras. Confira o microfone selecionado, o nível de entrada e o reconhecimento de fala online, depois tente de novo."));
+                                  Tr(L"O Windows encerrou a escuta sem retornar palavras; isso não confirma, por si só, um bloqueio de permissão. Confira Configurações > Privacidade e segurança > Microfone (inclusive o acesso para aplicativos da área de trabalho), teste a entrada selecionada em Configurações > Sistema > Som e ative o reconhecimento online."));
+                        } else if (estado == sr::SpeechRecognitionResultStatus::MicrophoneUnavailable) {
+                            Log(L"voz: o Windows não encontrou um microfone disponível (estado %d)", (int)estado);
+                            Manda(to, msg, gen, voz::V_ERRO,
+                                  Tr(L"O Windows não conseguiu acessar um microfone. Em Configurações > Privacidade e segurança > Microfone, ative ‘Acesso ao microfone’ e ‘Permitir que aplicativos da área de trabalho acessem o microfone’; depois escolha e teste uma entrada em Configurações > Sistema > Som."));
+                        } else if (estado == sr::SpeechRecognitionResultStatus::AudioQualityProblem) {
+                            Log(L"voz: áudio do microfone com qualidade insuficiente (estado %d)", (int)estado);
+                            Manda(to, msg, gen, voz::V_ERRO,
+                                  Tr(L"O Windows recebeu áudio que não conseguiu reconhecer com clareza. Confira se o microfone selecionado está ligado e sem mudo e aumente o nível de entrada."));
+                        } else if (estado == sr::SpeechRecognitionResultStatus::TimeoutExceeded ||
+                                   estado == sr::SpeechRecognitionResultStatus::PauseLimitExceeded) {
+                            Log(L"voz: nenhum trecho de fala reconhecido antes do limite (estado %d)", (int)estado);
+                            Manda(to, msg, gen, voz::V_ERRO,
+                                  Tr(L"Não ouvi uma frase. Em Configurações > Privacidade e segurança > Microfone, ative o acesso ao microfone e aos aplicativos da área de trabalho; em Configurações > Sistema > Som, selecione e teste a entrada; e ative o reconhecimento online do Windows."));
                         } else {
                             wchar_t aviso[256]{};
                             swprintf_s(aviso, Tr(L"O reconhecimento de fala do Windows falhou (estado %d). Confira o microfone e o reconhecimento online."), (int)estado);
@@ -146,7 +160,7 @@ void voz::Ouvir(HWND to, UINT msg) {
                           Tr(L"Para ditar, ligue o \"Reconhecimento de fala online\" em Configurações > Privacidade e Segurança > Fala."));
                 } else if (hr == 0x80070005) {
                     Manda(to, msg, gen, voz::V_ERRO,
-                          Tr(L"O Windows não deixou usar o microfone. Permita o acesso em Configurações > Privacidade > Microfone."));
+                          Tr(L"O Windows bloqueou o acesso ao microfone. Em Configurações > Privacidade e segurança > Microfone, ative ‘Acesso ao microfone’ e ‘Permitir que aplicativos da área de trabalho acessem o microfone’."));
                 } else {
                     Manda(to, msg, gen, voz::V_ERRO,
                           Tr(L"Não deu para ouvir agora. Confira se há um microfone ligado e tente novamente."));

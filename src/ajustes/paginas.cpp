@@ -1892,8 +1892,12 @@ Page Inteligencia() {
         p.groups.push_back(G({ abrir, apagar }, L"Memória", L"Diga ‘lembre que…’ para salvar um fato, ‘o que você lembra?’ para consultá-los ou ‘esqueça…’ para remover um. Os fatos ficam em um arquivo de texto local neste PC e são enviados como contexto ao serviço de IA selecionado. As conversas comuns não são salvas em disco."));
     }
     p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Assistente e Fala", L"No Windows, o assistente é o Copilot e o reconhecimento de fala fica nos ajustes de Fala.")));
-    p.groups.push_back(G({ Uri(L"Copilot", L"ms-copilot:", 0xE99A, C_PURPLE), Uri(L"Fala", L"ms-settings:privacy-speech", 0xE720, C_GRAY),
-                           Note(L"Para ditar, ative o reconhecimento online e permita o microfone nas Configurações do Windows.") }));
+    p.groups.push_back(G({ Uri(L"Copilot", L"ms-copilot:", 0xE99A, C_PURPLE),
+                           Uri(L"Reconhecimento de fala online", L"ms-settings:privacy-speech", 0xE720, C_GRAY),
+                           Uri(L"Acesso ao microfone", L"ms-settings:privacy-microphone", 0xE720, C_ORANGE),
+                           Uri(L"Entrada de som", L"ms-settings:sound", 0xE767, C_PURPLE),
+                           Note(L"A Siri usa o reconhecimento de fala do Windows. Em Microfone, ative o acesso e ‘Permitir que aplicativos da área de trabalho acessem o microfone’; em Som, selecione, tire do mudo e teste a entrada. Um resultado vazio, sozinho, não comprova bloqueio de permissão.") },
+                        L"Microfone e reconhecimento de fala"));
     return p;
 }
 

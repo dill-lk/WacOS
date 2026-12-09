@@ -1705,8 +1705,11 @@ void Render() {
     // a Siri entre o relógio e a Central de Controle, como no macOS (só com um serviço escolhido; barra_siri=0 tira)
     if (siri::Pronta() && shell::Setting(L"barra_siri", L"1") != L"0") {
         auto bx = slot(16, K_SIRI, 0);
-        // como no macOS: o símbolo do Apple Intelligence na cor da barra, igual aos outros ícones (o colorido fica no app)
-        if (!sym(L"apple.intelligence", bx, 16)) rt->DrawEllipse(D2D1::Ellipse({ (bx.left + bx.right) / 2, H / 2 }, 6.5f, 6.5f), br, 1.6f);
+        const float cx = (bx.left + bx.right) / 2;
+        const D2D1_RECT_F logo = D2D1::RectF(cx - 8, H / 2 - 8, cx + 8, H / 2 + 8);
+        // Usa a arte fornecida como marca colorida da Siri; conserva os símbolos como reserva se o arquivo faltar.
+        if (!ui::DrawSiriLogo(rt, logo) && !sym(L"apple.intelligence", bx, 16))
+            rt->DrawEllipse(D2D1::Ellipse({ cx, H / 2 }, 6.5f, 6.5f), br, 1.6f);
     }
     { auto bx = slot(18, K_CC, 0); if (!sym(L"switch.2", bx, 14)) DrawCC(rt, br, (bx.left + bx.right) / 2, H / 2); }
     if (!leo && shell::Setting(L"barra_spotlight", L"1") == L"1") {

@@ -23,6 +23,23 @@ IDWriteFactory* ui::dw;
 std::wstring ui::family = L"Segoe UI";
 std::wstring ui::iconFamily = L"Segoe Fluent Icons";
 
+namespace {
+struct SiriLogoBitmap { ID2D1RenderTarget* target; ID2D1Bitmap* bitmap; };
+std::vector<SiriLogoBitmap> g_siriLogos;
+std::vector<BYTE> g_siriLogoPixels;
+UINT g_siriLogoW = 0, g_siriLogoH = 0;
+bool g_siriLogoLoaded = false;
+
+void ForgetSiriLogo(ID2D1RenderTarget* target) {
+    for (auto it = g_siriLogos.begin(); it != g_siriLogos.end();) {
+        if (it->target == target) {
+            if (it->bitmap) it->bitmap->Release();
+            it = g_siriLogos.erase(it);
+        } else ++it;
+    }
+}
+}
+
 static bool HasFamily(const wchar_t* name) {
     IDWriteFontCollection* fc = nullptr;
     if (FAILED(ui::dw->GetSystemFontCollection(&fc))) return false;
@@ -105,7 +122,7 @@ float ui::Scale(HWND h) { return GetDpiForWindow(h) / 96.f; }
 ID2D1RenderTarget* ui::Begin(Surface& s, int w, int h, float scale) {
     w = std::max(w, 1); h = std::max(h, 1);
     if (s.w != w || s.h != h || !s.mem) {
-        if (s.rt) { s.rt->Release(); s.rt = nullptr; }
+        if (s.rt) { ForgetSiriLogo(s.rt); s.rt->Release(); s.rt = nullptr; }
         if (s.dib) DeleteObject(s.dib);
         if (!s.mem) s.mem = CreateCompatibleDC(nullptr);
         BITMAPINFO bi{};
@@ -130,7 +147,7 @@ ID2D1RenderTarget* ui::Begin(Surface& s, int w, int h, float scale) {
 }
 
 void ui::End(Surface& s, bool layered, POINT pos) {
-    if (FAILED(s.rt->EndDraw())) { s.rt->Release(); s.rt = nullptr; return; }
+    if (FAILED(s.rt->EndDraw())) { ForgetSiriLogo(s.rt); s.rt->Release(); s.rt = nullptr; return; }
     if (layered) {
         SIZE sz{ s.w, s.h };
         POINT src{ 0, 0 };
@@ -144,7 +161,7 @@ void ui::End(Surface& s, bool layered, POINT pos) {
 }
 
 void ui::Free(Surface& s) {
-    if (s.rt) s.rt->Release();
+    if (s.rt) { ForgetSiriLogo(s.rt); s.rt->Release(); }
     if (s.dib) DeleteObject(s.dib);
     if (s.mem) DeleteDC(s.mem);
     s = Surface{};
@@ -231,7 +248,7 @@ ID2D1DeviceContext* ui::GpuBegin(GpuSurface& s, int w, int h, float scale) {
 
 void ui::GpuEnd(GpuSurface& s) {
     HRESULT hr = g_dc->EndDraw();
-    if (FAILED(hr)) Log(L"erro: EndDraw 0x%08X", (unsigned)hr);
+    if (FAILED(hr)) { ForgetSiriLogo(g_dc); Log(L"erro: EndDraw 0x%08X", (unsigned)hr); }
     s.swap->Present(0, 0);  // o ritmo vem do FrameClock (DwmFlush), não do Present
     g_dc->SetTarget(nullptr);
 }
@@ -833,6 +850,33 @@ bool ui::LoadPng(const std::wstring& path, UINT& w, UINT& h, std::vector<BYTE>& 
     if (fr) fr->Release();
     dec->Release();
     return ok;
+}
+
+bool ui::DrawSiriLogo(ID2D1RenderTarget* rt, D2D1_RECT_F box, float opacity) {
+    if (!rt) return false;
+    if (!g_siriLogoLoaded) {
+        g_siriLogoLoaded = true;
+        std::wstring root = shell::dir;
+        while (!root.empty() && (root.back() == L'\\' || root.back() == L'/')) root.pop_back();
+        const size_t slash = root.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) root.resize(slash);
+        const std::wstring path = root + L"\\icones\\siri-orb.png";
+        if (!ui::LoadPng(path, g_siriLogoW, g_siriLogoH, g_siriLogoPixels) || !g_siriLogoW || !g_siriLogoH) {
+            g_siriLogoPixels.clear();
+            Log(L"siri: não foi possível carregar icones\\siri-orb.png");
+            return false;
+        }
+    }
+    if (g_siriLogoPixels.empty()) return false;
+    ID2D1Bitmap* bitmap = nullptr;
+    for (const auto& entry : g_siriLogos) if (entry.target == rt) { bitmap = entry.bitmap; break; }
+    if (!bitmap) {
+        bitmap = ui::Bitmap(rt, g_siriLogoW, g_siriLogoH, g_siriLogoPixels);
+        if (!bitmap) return false;
+        g_siriLogos.push_back({ rt, bitmap });
+    }
+    rt->DrawBitmap(bitmap, box, std::clamp(opacity, 0.f, 1.f), D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    return true;
 }
 
 // Foto inteira pelo WIC (o Quick Look): a miniatura do Windows para em ~1024 px e ficava borrada numa tela de

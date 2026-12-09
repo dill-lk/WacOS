@@ -1504,10 +1504,13 @@ void NameText(ID2D1RenderTarget* rt, const std::wstring& s, IDWriteTextFormat* t
 }
 
 void DrawIcon(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const Result& r, D2D1_RECT_F box, const Pal& p) {
-    if (r.kind == K_AI) {  // a Siri: o símbolo do Apple Intelligence em roxo
-        br->SetColor(D2D1::ColorF(0.62f, 0.38f, 1.f));
-        float k = (box.right - box.left) * 0.12f;
-        simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(box.left + k, box.top + k, box.right - k, box.bottom - k), br);
+    if (r.kind == K_AI) {  // a Siri: usa a imagem fornecida; o SF Symbol fica como reserva
+        const float k = (box.right - box.left) * 0.12f;
+        const D2D1_RECT_F logo = D2D1::RectF(box.left + k, box.top + k, box.right - k, box.bottom - k);
+        if (!ui::DrawSiriLogo(dc, logo)) {
+            br->SetColor(D2D1::ColorF(0.62f, 0.38f, 1.f));
+            simbolo::Draw(dc, L"apple.intelligence", logo, br);
+        }
         return;
     }
     if (r.kind == K_CALC || r.kind == K_WEB) {
@@ -1709,7 +1712,8 @@ void PaintLeopard() {
         br->SetColor(D2D1::ColorF(0.42f, 0.25f, 0.82f, 0.12f));
         dc->FillEllipse(D2D1::Ellipse({ sx, cy }, 10.f, 10.f), br);
         br->SetColor(D2D1::ColorF(0.38f, 0.22f, 0.76f, 0.96f));
-        if (!simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(sx - 7.f, cy - 7.f, sx + 7.f, cy + 7.f), br)) {
+        const D2D1_RECT_F logo = D2D1::RectF(sx - 8.f, cy - 8.f, sx + 8.f, cy + 8.f);
+        if (!ui::DrawSiriLogo(dc, logo) && !simbolo::Draw(dc, L"apple.intelligence", logo, br)) {
             dc->FillEllipse(D2D1::Ellipse({ sx - 2.f, cy }, 2.7f, 4.5f), br);
             br->SetColor(D2D1::ColorF(0.18f, 0.62f, 0.92f, 0.96f));
             dc->FillEllipse(D2D1::Ellipse({ sx + 2.f, cy }, 2.7f, 4.5f), br);
@@ -1919,7 +1923,8 @@ void Paint() {
             br->SetColor(D2D1::ColorF(0.42f, 0.25f, 0.82f, 0.16f));
             dc->FillEllipse(D2D1::Ellipse({ sx, my }, 14.f, 14.f), br);
             br->SetColor(D2D1::ColorF(0.76f, 0.62f, 1.f, 0.98f));
-            if (!simbolo::Draw(dc, L"apple.intelligence", D2D1::RectF(sx - 10, my - 10, sx + 10, my + 10), br)) {
+            const D2D1_RECT_F logo = D2D1::RectF(sx - 10, my - 10, sx + 10, my + 10);
+            if (!ui::DrawSiriLogo(dc, logo) && !simbolo::Draw(dc, L"apple.intelligence", logo, br)) {
                 dc->FillEllipse(D2D1::Ellipse({ sx - 3, my }, 4, 7), br);
                 br->SetColor(D2D1::ColorF(0.31f, 0.78f, 1.f, 0.96f));
                 dc->FillEllipse(D2D1::Ellipse({ sx + 3, my }, 4, 7), br);
