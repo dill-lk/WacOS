@@ -133,7 +133,7 @@ void voz::Ouvir(HWND to, UINT msg) {
                             Log(L"voz: o Windows não encontrou um microfone disponível (estado %d)", (int)estado);
                             Manda(to, msg, gen, voz::V_ERRO,
                                   Tr(L"O Windows não conseguiu acessar um microfone. Em Configurações > Privacidade e segurança > Microfone, ative ‘Acesso ao microfone’ e ‘Permitir que aplicativos da área de trabalho acessem o microfone’; depois escolha e teste uma entrada em Configurações > Sistema > Som."));
-                        } else if (estado == sr::SpeechRecognitionResultStatus::AudioQualityProblem) {
+                        } else if (estado == sr::SpeechRecognitionResultStatus::AudioQualityFailure) {
                             Log(L"voz: áudio do microfone com qualidade insuficiente (estado %d)", (int)estado);
                             Manda(to, msg, gen, voz::V_ERRO,
                                   Tr(L"O Windows recebeu áudio que não conseguiu reconhecer com clareza. Confira se o microfone selecionado está ligado e sem mudo e aumente o nível de entrada."));
