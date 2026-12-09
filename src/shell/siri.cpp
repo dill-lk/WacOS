@@ -736,6 +736,8 @@ void DrawSiriOrb(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, OrbPaint& orb
         br->SetColor(D2D1::ColorF(0.72f, 0.86f, 1.0f, 0.35f));
         dc->DrawEllipse(D2D1::Ellipse({ cx, cy }, r * 1.28f, r * 1.28f), br, 0.8f);
     }
+    // A arte fornecida é o próprio orbe da Siri; o halo acima continua animando a escuta e o processamento.
+    if (ui::DrawSiriLogo(dc, D2D1::RectF(cx - r, cy - r, cx + r, cy + r))) return;
     if (orb.fill) {
         const float dx = std::cos(phase) * r, dy = std::sin(phase) * r;
         orb.fill->SetStartPoint({ cx - dx, cy - dy });

@@ -115,6 +115,7 @@ IDWriteTextFormat* Format(float size, DWRITE_FONT_WEIGHT w, bool icons = false,
 IDWriteTextFormat* FormatFace(const wchar_t* face, float size, DWRITE_FONT_WEIGHT w);  // família escolhida (Leopard: Lucida)
 float TextWidth(IDWriteTextFormat* tf, const std::wstring& s);
 ID2D1Bitmap* Bitmap(ID2D1RenderTarget* rt, UINT w, UINT h, const std::vector<BYTE>& bgra);
+bool DrawSiriLogo(ID2D1RenderTarget* rt, D2D1_RECT_F box, float opacity = 1.f);  // icones\siri-orb.png
 // Tahoe: Aparência > "Estilo de ícones e widgets" (estilo_icones): padrao | escuro | transparente | tingido.
 // Devolve o estilo atual (só com o Liquid Glass; senão "padrao") e aplica nos pixels BGRA pré-multiplicados.
 std::wstring IconStyle();
